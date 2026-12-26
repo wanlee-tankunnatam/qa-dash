@@ -64,6 +64,7 @@ export const enum IpcChannel {
   QA_PLAN_DISMISS = 'qaplan:dismiss',
   QA_PLAN_PAST = 'qaplan:past',
   QA_PLAN_EXTRA = 'qaplan:extra',
+  QA_PLAN_SYNC = 'qaplan:sync-status',
   QA_PLAN_FEATURE_DAY = 'qaplan:feature-day',
 
   // Main → Renderer (webContents.send) — push events

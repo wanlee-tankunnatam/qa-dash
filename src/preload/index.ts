@@ -193,6 +193,9 @@ const qaApi = {
   qaExtraTask: (action: ExtraAction): Promise<QaView> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_EXTRA as string, action),
 
+  syncQaStatus: (): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_SYNC as string),
+
   getQaPast: (day: string): Promise<QaPast> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_PAST as string, day),
 

@@ -82,12 +82,8 @@ export const isFeature = (i: QaIssue): boolean =>
   !/^\s*\[(QA|DevOps|POC|Decision|Infra|Legal|Defect|Bug)\]/i.test(i.summary) &&
   !isDesignTicket(i)
 
-// ใกล้ถึงมือ QA ที่สุดขึ้นก่อน
-const STATUS_ORDER = ['ready to test', 'in review', 'in progress', 'blocked']
-const stage = (i: QaIssue): number => {
-  const n = STATUS_ORDER.indexOf(i.status.toLowerCase())
-  return n < 0 ? STATUS_ORDER.length : n
-}
+// งานของ QA ดูเฉพาะใบพร้อมทดสอบ
+export const isReady = (i: QaIssue): boolean => i.status.toLowerCase() === 'ready to test'
 
 /**
  * ฟีเจอร์ที่ยังไม่มีทั้งตั๋วออกแบบเคสและเคสที่เขียนไว้
@@ -108,8 +104,8 @@ export function missingDesign(
     // ตั๋วออกแบบใต้ Epic เดียวกันนับเฉพาะที่เปิดหลังฟีเจอร์ — ตั๋วเก่าไม่ครอบฟีเจอร์ที่เพิ่มทีหลัง
     design.some((t) => !!i.parentKey && t.parentKey === i.parentKey && t.created >= i.created)
   return items
-    .filter((i) => isFeature(i) && !dismissed.includes(i.key) && !has(i))
-    .sort((a, b) => stage(a) - stage(b) || b.created.localeCompare(a.created))
+    .filter((i) => isReady(i) && isFeature(i) && !dismissed.includes(i.key) && !has(i))
+    .sort((a, b) => b.created.localeCompare(a.created))
 }
 
 export const designTitle = (i: QaIssue): string => `[Test Case] ออกแบบ Test Case — ${i.summary}`

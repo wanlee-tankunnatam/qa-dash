@@ -4,13 +4,14 @@
       <div class="flex items-center justify-between px-6 pt-4 pb-2">
         <div>
           <h1 class="text-base font-semibold text-slate-800">QA วันนี้</h1>
-          <p class="text-xs text-slate-400">{{ fetchedLabel }}</p>
+          <p class="text-xs" :class="updatedToday ? 'text-slate-400' : 'text-rose-600 font-semibold'">{{ fetchedLabel }}<template v-if="!updatedToday"> · วันนี้ยังไม่ได้อัปเดต กดปุ่มด้านขวา</template></p>
         </div>
         <button
-          class="text-xs font-medium px-3 py-1.5 rounded-md border border-slate-200 bg-white text-slate-500 hover:bg-slate-50 disabled:text-slate-300"
+          class="text-sm font-semibold px-4 py-2 rounded-md text-white disabled:opacity-50"
+          :class="updatedToday ? 'bg-indigo-600 hover:bg-indigo-500' : 'bg-rose-600 hover:bg-rose-500'"
           :disabled="busy"
           @click="refresh"
-        >{{ busy ? 'กำลังดึง Jira…' : 'ดึงใหม่' }}</button>
+        >{{ busy ? 'กำลังอัปเดต…' : 'อัปเดตแผนตอนนี้' }}</button>
       </div>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 pb-3 text-xs">
         <div v-if="mode === 'plan'" class="flex flex-wrap items-center gap-1.5">
@@ -45,22 +46,29 @@
       <p v-if="view?.error" class="text-xs rounded-lg bg-rose-50 text-rose-700 px-3 py-2">
         ดึง Jira ไม่สำเร็จ: {{ view.error }}<template v-if="snap"> — ด้านล่างเป็นข้อมูลรอบก่อน</template>
       </p>
-      <p v-if="!snap" class="text-sm text-slate-400">{{ busy ? 'กำลังดึงข้อมูลครั้งแรก…' : 'ยังไม่มีข้อมูล กด "ดึงใหม่"' }}</p>
+      <p v-if="!snap" class="text-sm text-slate-400">{{ busy ? 'กำลังดึงข้อมูลครั้งแรก…' : 'ยังไม่มีข้อมูล กด "อัปเดตแผนตอนนี้"' }}</p>
 
       <template v-else-if="mode === 'plan' && selected === startDay">
-        <p v-if="isFeatureToday" class="rounded-lg bg-amber-100 text-amber-900 text-sm px-3 py-2">วันนี้{{ offLabel(today) }} · คิวตั๋วเลื่อนไป {{ dayLabel(startDay) }}</p>
+        <p v-if="isFeatureToday && isWorkdayToday" class="rounded-lg bg-amber-100 text-amber-900 text-sm px-3 py-2">วันนี้{{ offLabel(today) }} · คิวตั๋วเลื่อนไป {{ dayLabel(startDay) }}</p>
         <p v-else-if="startDay !== today" class="rounded-lg bg-slate-200 text-slate-700 text-sm px-3 py-2">วันนี้เป็นวันหยุด · งานชุดแรกคือ {{ dayLabel(startDay) }}</p>
 
         <div class="flex flex-wrap items-center gap-2 text-xs">
           <button
-            v-if="isFeatureToday"
+            v-if="actionDay in featureDays"
             class="rounded-md px-3 py-1.5 font-semibold bg-amber-100 text-amber-800"
-            @click="setFeatureDay(today, false)"
-          >ยกเลิก{{ offLabel(today) }}ของวันนี้</button>
+            @click="setFeatureDay(actionDay, false)"
+          >ยกเลิก{{ offLabel(actionDay) }}ของ{{ actionLabel }}</button>
           <template v-else>
-            <button class="rounded-md px-3 py-1.5 font-semibold bg-white border border-slate-200 text-slate-600" @click="setFeatureDay(today, true)">วันนี้เทสฟีเจอร์ทั้งวัน</button>
-            <button class="rounded-md px-3 py-1.5 font-semibold bg-white border border-slate-200 text-slate-600" @click="setFeatureDay(today, true, true)">วันนี้ลางาน</button>
+            <button class="rounded-md px-3 py-1.5 font-semibold bg-white border border-slate-200 text-slate-600" @click="setFeatureDay(actionDay, true)">{{ actionLabel }}เทสฟีเจอร์ทั้งวัน</button>
+            <button class="rounded-md px-3 py-1.5 font-semibold bg-white border border-slate-200 text-slate-600" @click="setFeatureDay(actionDay, true, true)">{{ actionLabel }}ลางาน</button>
           </template>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+          <button class="text-sm font-semibold rounded-md bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 disabled:opacity-50" :disabled="syncing" @click="syncStatus">
+            {{ syncing ? 'กำลังเช็ก Jira…' : '✓ อัปเดตสถานะงาน' }}
+          </button>
+          <span class="text-xs text-slate-400">Done / To Do ใน Jira จะถูกติ๊กว่าทำเสร็จ · คิวมีเฉพาะใบ Ready to test</span>
         </div>
 
         <!-- ชุดที่ต้องทำตอนนี้ -->
@@ -81,7 +89,7 @@
             <h3 class="text-sm font-semibold text-slate-700 pt-2">ออกแบบ test case</h3>
             <QaTicketList v-bind="shared" :issues="designs" />
             <button v-if="missing.length" class="text-xs text-amber-700 hover:underline" @click="mode = 'cases'">
-              ฟีเจอร์ของ dev ที่ยังไม่มี test case {{ missing.length }} ใบ · Ready to test แล้ว {{ missingReady }} ใบ
+              ฟีเจอร์พร้อมทดสอบที่ยังไม่มี test case {{ missing.length }} ใบ
             </button>
           </template>
         </section>
@@ -139,8 +147,8 @@
         <h2 class="text-sm font-semibold text-slate-700">ตั๋วออกแบบ test case ของคุณ</h2>
         <QaTicketList v-bind="shared" :issues="inProj(designs)" />
 
-        <h2 class="text-sm font-semibold text-slate-700">ฟีเจอร์ของ dev ที่ยังไม่มี test case ({{ inProj(missing).length }})</h2>
-        <p class="text-xs text-slate-400">Story / Task ใน 30 วันล่าสุดที่ไม่พบเคสในรายงานหรือ case doc · ใบ Ready to test ขึ้นก่อน · สร้าง Subtask ใต้ใบนั้น assign ให้ตัวเอง label qa-test-design</p>
+        <h2 class="text-sm font-semibold text-slate-700">ฟีเจอร์พร้อมทดสอบที่ยังไม่มี test case ({{ inProj(missing).length }})</h2>
+        <p class="text-xs text-slate-400">Story / Task ที่ Ready to test (อัปเดตใน 30 วัน) และไม่พบเคสในรายงานหรือ case doc · สร้าง Subtask ใต้ใบนั้น assign ให้ตัวเอง label qa-test-design</p>
         <ul v-if="inProj(missing).length" class="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
           <li v-for="i in inProj(missing)" :key="i.key" class="flex items-center gap-2 px-3 py-2">
             <button class="font-mono text-xs text-indigo-600 hover:underline shrink-0" @click="openIssue(i.key)">{{ i.key }}</button>
@@ -199,7 +207,7 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import QaTicketList from '@renderer/components/shared/QaTicketList.vue'
 import QaReportList from '@renderer/components/shared/QaReportList.vue'
 import QaExtraList from '@renderer/components/shared/QaExtraList.vue'
-import { designQueue, designTitle } from '@shared/qacases'
+import { designQueue, designTitle, isReady } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
 import { QA_PROJECTS, ageDays, extrasFor, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
@@ -246,10 +254,11 @@ const fetchedLabel = computed(() =>
     ? `ข้อมูล Jira ณ ${new Date(snap.value.fetchedAt).toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short' })}`
     : 'ยังไม่เคยดึงข้อมูล'
 )
+const updatedToday = computed(() => !!snap.value && localYMD(new Date(snap.value.fetchedAt)) === today.value)
 const dayLabel = (ymd: string) =>
   new Date(`${ymd}T12:00:00`).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short' })
 
-const byKey = computed(() => new Map((snap.value?.ready ?? []).map((i) => [i.key, i])))
+const byKey = computed(() => new Map([...(snap.value?.ready ?? []), ...(snap.value?.closed ?? [])].map((i) => [i.key, i])))
 const ranked = (list: QaIssue[]) =>
   [...list].sort((a, b) => score(b, fresh.value, today.value) - score(a, fresh.value, today.value) || a.created.localeCompare(b.created))
 
@@ -262,6 +271,10 @@ const issuesOn = (day: string) =>
 const featureDays = computed(() => view.value?.state.featureDays ?? {})
 const isFeatureToday = computed(() => today.value in featureDays.value)
 const upcomingFeatureDays = computed(() => Object.keys(featureDays.value).filter((d) => d > today.value).sort())
+// วันหยุด: ปุ่มลางาน / เทสฟีเจอร์ หมายถึงวันทำงานถัดไป ไม่ใช่วันหยุดนั้น
+const isWorkdayToday = computed(() => workdays(today.value, 1)[0] === today.value)
+const actionDay = computed(() => (isWorkdayToday.value ? today.value : startDay.value))
+const actionLabel = computed(() => (isWorkdayToday.value ? 'วันนี้' : dayLabel(startDay.value)))
 const startDay = computed(() => openDays(today.value, 1, featureDays.value)[0])
 async function setFeatureDay(day: string, on: boolean, leave = false) {
   view.value = await window.qaApi.setQaFeatureDay(day, on, leave)
@@ -302,8 +315,7 @@ const schedule = computed(() => {
 })
 
 const designs = computed(() => designQueue(snap.value?.mine ?? []))
-const missing = computed(() => snap.value?.missing ?? [])
-const missingReady = computed(() => missing.value.filter((i) => i.status.toLowerCase() === 'ready to test').length)
+const missing = computed(() => (snap.value?.missing ?? []).filter(isReady))
 const openReports = computed(() => (view.value?.reports ?? []).filter((r) => r.untested || r.fail || r.blocked))
 const pinned = computed(() =>
   (view.value?.runPins ?? []).flatMap((u) => (view.value?.reports ?? []).filter((r) => r.url === u))
@@ -430,6 +442,16 @@ async function refresh() {
     busy.value = false
   }
 }
+const syncing = ref(false)
+async function syncStatus() {
+  syncing.value = true
+  try {
+    view.value = await window.qaApi.syncQaStatus()
+    if (!view.value.error) toast.show(`อัปเดตแล้ว ทำเสร็จ ${doneCount.value}/${todayIssues.value.length} ใบ`, 'success', 2500)
+  } finally {
+    syncing.value = false
+  }
+}
 async function tick(key: string, done: boolean) {
   view.value = await window.qaApi.tickQaPlan(key, done)
 }
@@ -459,9 +481,14 @@ async function copyPrompt(r: Round) {
 }
 
 let stop: (() => void) | null = null
+let clock: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   stop = window.qaApi.onQaPlanUpdated(load)
   load()
+  clock = setInterval(() => (today.value = localYMD(new Date())), 60_000)
 })
-onUnmounted(() => stop?.())
+onUnmounted(() => {
+  stop?.()
+  clearInterval(clock)
+})
 </script>

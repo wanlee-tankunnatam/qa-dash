@@ -6,8 +6,8 @@ import { join } from 'path'
 import type { ConfigStore } from './ConfigStore.js'
 import type { JiraClient } from './JiraClient.js'
 import { IpcChannel } from '../../shared/types/ipc.js'
-import { QA_PROJECTS, localYMD, nextDay, applyExtra, openDays, prevWorkday, replan, setFeatureDay, setTick } from '../../shared/qaplan.js'
-import type { DayLog, ExtraAction, ExtraTask, PlanState, QaDetail, QaPast, QaSnapshot, QaView } from '../../shared/qaplan.js'
+import { QA_PROJECTS, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick } from '../../shared/qaplan.js'
+import type { DayLog, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaSnapshot, QaView } from '../../shared/qaplan.js'
 import { REPORTS_SITE, countCases, missingDesign, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
 
@@ -98,6 +98,59 @@ export class QaPlanService {
 
   private movedJql(day: string): string {
     return `project in (${Object.keys(QA_PROJECTS).join(',')}) AND status changed FROM "Ready to test" BY currentUser() DURING ("${day}", "${nextDay(day)}")`
+  }
+
+  /** ปุ่ม "อัปเดตสถานะงาน": ถามเฉพาะใบในคิววันนี้ ไม่ต้องดึงใหม่ทั้งหมด */
+  async syncStatus(): Promise<QaView> {
+    const jira = this.jira()
+    const snap = this.store.get('snapshot')
+    const today = localYMD(new Date())
+    // ยังไม่เคยอัปเดตวันนี้ → ต้องดึงทั้งรอบ ไม่งั้นจะจัดคิวจากข้อมูลเก่า
+    if (!jira || !snap || this.store.get('state')?.plannedOn !== today) return this.refresh()
+    try {
+      const checked = await this.checkStatus(today, jira)
+      const isReady = (i: QaIssue) => i.status.toLowerCase() === 'ready to test'
+      const touched = new Set(checked.map((i) => i.key))
+      const ready = [...snap.ready.filter((i) => !touched.has(i.key)), ...checked.filter(isReady)]
+      const state = this.store.get('state')!
+      const result = reconcile(
+        state,
+        { ready, entered: new Set(), fresh: new Set(snap.fresh), today },
+        checked,
+        this.closedToday(today)
+      )
+      this.store.set('state', result.state)
+      this.store.set('snapshot', { ...snap, ready, closed: result.closed })
+      this.logDone(today, result.closed)
+      this.error = null
+    } catch (e) {
+      this.error = (e as Error).message
+    }
+    return this.view()
+  }
+
+  /** สถานะล่าสุดของคิววันนี้ + ใบที่หลุดออกจากคิวไปแล้วในวันนี้ */
+  private async checkStatus(today: string, jira: { baseUrl: string; email: string }): Promise<QaIssue[]> {
+    const state = this.store.get('state') ?? { plan: {}, ticked: {} }
+    const start = openDays(today, 1, state.featureDays)[0]
+    const keys = new Set([
+      ...Object.keys(state.plan).filter((k) => state.plan[k].day <= start),
+      ...(this.store.get('history')?.[today]?.planned ?? []),
+      ...this.closedToday(today),
+    ])
+    if (!keys.size) return []
+    return this.jiraClient.search(`key in (${[...keys].join(',')})`, jira.baseUrl, jira.email)
+  }
+
+  private closedToday(today: string): string[] {
+    const snap = this.store.get('snapshot')
+    if (!snap || localYMD(new Date(snap.fetchedAt)) !== today) return []
+    return snap.closed?.map((i) => i.key) ?? []
+  }
+
+  private logDone(today: string, closed: QaIssue[]): void {
+    if (!closed.length) return
+    this.log(today, (d) => ({ ...d, done: [...new Set([...d.done, ...closed.map((i) => i.key)])] }))
   }
 
   extra(action: ExtraAction): QaView {
@@ -230,7 +283,7 @@ export class QaPlanService {
         q(`${all} AND created >= -3d ORDER BY created DESC`),
         q(`${all} AND assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, updated DESC`),
         q(`${all} AND status in (BLOCKED, "Need Advise", "In Review") ORDER BY priority DESC, updated DESC`),
-        q(`${all} AND issuetype in (Story, Task) AND statusCategory != Done AND (created >= -30d OR (${rtt} AND updated >= -30d))`),
+        q(`${all} AND issuetype in (Story, Task) AND ${rtt} AND updated >= -30d`),
         q(`${all} AND (${tc} OR labels = qa-test-design)`),
       ])
       await reportsDone
@@ -247,18 +300,21 @@ export class QaPlanService {
         yesterday,
         missing: missingDesign(features, designTickets, this.store.get('dismissed') ?? [], this.writtenKeys()),
       }
+      const checked = await this.checkStatus(today, jira)
       // อ่าน state หลังดึงเสร็จ เพื่อไม่ทับการติ๊กระหว่างรอ
       const prev = this.store.get('state') ?? { plan: {}, ticked: {} }
-      const { state } = replan(prev, {
-        ready,
-        entered: new Set(snapshot.entered),
-        fresh: new Set(snapshot.fresh),
-        today,
-      })
+      const { state, closed } = reconcile(
+        prev,
+        { ready, entered: new Set(snapshot.entered), fresh: new Set(snapshot.fresh), today },
+        checked,
+        this.closedToday(today)
+      )
+      snapshot.closed = closed
       const firstToday = !runs[today]
       runs[today] = now.toISOString()
       this.store.set('state', state)
       this.store.set('snapshot', snapshot)
+      this.logDone(today, closed)
       // คิวของวันนี้: จดครั้งแรกของวัน ไว้ดูย้อนหลังในแท็บเมื่อวาน
       const queue = Object.keys(state.plan).filter((k) => state.plan[k].day === today)
       if (queue.length) this.log(today, (d) => ({ ...d, planned: d.planned.length ? d.planned : queue }))

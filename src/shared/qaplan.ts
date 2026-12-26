@@ -5,6 +5,7 @@ export interface QaIssue {
   key: string
   summary: string
   status: string
+  statusCategory?: string
   priority: string
   type: string
   assignee: string
@@ -224,6 +225,34 @@ export function replan(prev: PlanState, input: ReplanInput): { state: PlanState;
   return { state: { plan, ticked, plannedOn: today, featureDays, leaveDays }, finished }
 }
 
+/** ทดสอบจบแล้ว: ปิด (Done) หรือส่งกลับ (To Do) */
+export const isTested = (i: QaIssue): boolean =>
+  i.statusCategory === 'done' || ['done', 'to do'].includes(i.status.toLowerCase())
+
+/**
+ * เทียบสถานะจริงกับคิว: ใบที่ทดสอบจบแล้วยังอยู่ในคิวของวันนี้และถูกติ๊กให้ · สถานะอื่น (เช่น In Progress = งาน dev) ออกจากคิว
+ * checked = สถานะล่าสุดของใบที่สนใจ · prevClosed = ใบที่เคยติ๊กให้ (ถ้ากลับมา Ready to test ต้องเอาติ๊กออก)
+ */
+export function reconcile(
+  prev: PlanState,
+  input: ReplanInput,
+  checked: QaIssue[],
+  prevClosed: string[]
+): { state: PlanState; closed: QaIssue[] } {
+  const inReady = new Set(input.ready.map((i) => i.key))
+  const start = openDays(input.today, 1, prev.featureDays)[0]
+  const closed = checked.filter((i) => isTested(i) && !inReady.has(i.key))
+  const plan = { ...prev.plan }
+  const ticked = { ...prev.ticked }
+  for (const key of prevClosed) if (inReady.has(key)) delete ticked[key]
+  for (const { key } of closed) {
+    plan[key] = { day: start, moved: plan[key]?.moved ?? 0 }
+    ticked[key] ??= input.today
+  }
+  const { state } = replan({ ...prev, plan, ticked }, { ...input, ready: [...input.ready, ...closed] })
+  return { state, closed }
+}
+
 /** กำหนด/ยกเลิกวันเทสฟีเจอร์ทั้งวัน แล้วขยับเฉพาะคิวของวันที่โดนผลกระทบ */
 export function setFeatureDay(
   prev: PlanState,
@@ -266,6 +295,7 @@ export interface QaSnapshot {
   mine: QaIssue[]
   waiting: QaIssue[]
   yesterday?: { day: string; moved: QaIssue[] } // ใบที่เราย้ายออกจาก Ready to test ในวันทำงานก่อนหน้า
+  closed?: QaIssue[] // ใบในคิวที่ออกจาก Ready to test แต่ยังแสดง (ทดสอบจบแล้ว แสดงติ๊กไว้)
   missing?: QaIssue[] // ฟีเจอร์ของ dev ที่ยังไม่มีตั๋วออกแบบหรือเคส
 }
 

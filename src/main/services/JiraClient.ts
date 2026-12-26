@@ -164,6 +164,7 @@ export class JiraClient {
           key,
           summary: f.summary ?? '',
           status: f.status?.name ?? '',
+          statusCategory: f.status?.statusCategory?.key,
           priority: f.priority?.name ?? 'Medium',
           type: f.issuetype?.name ?? '',
           assignee: f.assignee?.displayName ?? '-',
@@ -244,7 +245,7 @@ interface SearchIssueRaw {
   key: string
   fields: {
     summary?: string
-    status?: { name: string }
+    status?: { name: string; statusCategory?: { key: string } }
     priority?: { name: string }
     issuetype?: { name: string }
     assignee?: { displayName: string }
