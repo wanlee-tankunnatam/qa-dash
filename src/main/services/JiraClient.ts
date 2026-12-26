@@ -1,6 +1,7 @@
 import type { KeychainService } from './KeychainService.js'
 import type { JiraTicket, JiraStatus, JiraPriority } from '../../shared/types/jira.js'
 import { JIRA_RETRY_DELAY_MS } from '../../shared/constants.js'
+import type { QaIssue, QaDetail } from '../../shared/qaplan.js'
 
 const STATUS_MAP: Record<string, JiraStatus> = {
   'To Do': 'TODO',
@@ -143,6 +144,71 @@ export class JiraClient {
     }))
   }
 
+  /** อ่านอย่างเดียว: ค้นตั๋วตาม JQL ครบทุกหน้า */
+  async search(jql: string, baseUrl: string, email: string): Promise<QaIssue[]> {
+    const out: QaIssue[] = []
+    let pageToken = ''
+    do {
+      const qs = new URLSearchParams({
+        jql,
+        fields: 'summary,status,priority,issuetype,assignee,reporter,created,updated,duedate,parent,labels',
+        maxResults: '100',
+      })
+      if (pageToken) qs.set('nextPageToken', pageToken)
+      const data = (await this.getJson(`${baseUrl}/rest/api/3/search/jql?${qs}`, email)) as {
+        issues?: SearchIssueRaw[]
+        nextPageToken?: string
+      }
+      for (const { key, fields: f } of data.issues ?? []) {
+        out.push({
+          key,
+          summary: f.summary ?? '',
+          status: f.status?.name ?? '',
+          priority: f.priority?.name ?? 'Medium',
+          type: f.issuetype?.name ?? '',
+          assignee: f.assignee?.displayName ?? '-',
+          reporter: f.reporter?.displayName ?? '-',
+          created: f.created ?? '',
+          updated: f.updated ?? '',
+          dueDate: f.duedate ?? undefined,
+          parentKey: f.parent?.key,
+          parentSummary: f.parent?.fields?.summary,
+        })
+      }
+      pageToken = data.nextPageToken ?? ''
+    } while (pageToken && out.length < 3000)
+    return out
+  }
+
+  async getDetail(key: string, baseUrl: string, email: string): Promise<QaDetail> {
+    const data = (await this.getJson(
+      `${baseUrl}/rest/api/2/issue/${encodeURIComponent(key)}?fields=description,comment`,
+      email
+    )) as {
+      fields: {
+        description?: string
+        comment?: { comments: Array<{ body: string; created: string; author?: { displayName?: string } }> }
+      }
+    }
+    const last = data.fields.comment?.comments.at(-1)
+    return {
+      description: data.fields.description ?? '',
+      lastComment: last ? `${last.author?.displayName ?? ''} · ${last.created.slice(0, 10)}\n${last.body}` : null,
+    }
+  }
+
+  private async getJson(url: string, email: string): Promise<unknown> {
+    const token = await this.keychainService.getCredential('jira-token')
+    if (!token) throw new Error('ไม่พบ Jira token ใน Keychain — เชื่อม Jira ใน Settings ก่อน')
+    const Authorization = `Basic ${Buffer.from(`${email}:${token}`).toString('base64')}`
+    const res = await fetch(url, {
+      headers: { Authorization, Accept: 'application/json' },
+      signal: AbortSignal.timeout(30_000),
+    })
+    if (!res.ok) throw new Error(`Jira ${res.status} ${res.statusText}`)
+    return res.json()
+  }
+
   async getActiveSprint(boardId: string, baseUrl: string, email: string): Promise<{ id: number; name: string } | null> {
     const token = await this.keychainService.getCredential('jira-token')
     if (!token || !email) return null
@@ -171,6 +237,22 @@ export class JiraClient {
     } catch {
       return false
     }
+  }
+}
+
+interface SearchIssueRaw {
+  key: string
+  fields: {
+    summary?: string
+    status?: { name: string }
+    priority?: { name: string }
+    issuetype?: { name: string }
+    assignee?: { displayName: string }
+    reporter?: { displayName: string }
+    created?: string
+    updated?: string
+    duedate?: string
+    parent?: { key: string; fields?: { summary?: string } }
   }
 }
 

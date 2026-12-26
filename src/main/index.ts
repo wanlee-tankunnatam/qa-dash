@@ -12,6 +12,7 @@ import { SprintStatusReader } from './services/SprintStatusReader.js'
 import { WorkspaceStore } from './services/WorkspaceStore.js'
 import { ClaudeCliService } from './services/ClaudeCliService.js'
 import { DailySummaryService } from './services/DailySummaryService.js'
+import { QaPlanService } from './services/QaPlanService.js'
 import { registerHandlers } from './ipc/handlers.js'
 
 let mainWindow: BrowserWindow | null = null
@@ -43,6 +44,8 @@ app.whenReady().then(async () => {
     () => mainWindow
   )
 
+  const qaPlanService = new QaPlanService(configStore, jiraClient)
+
   // 4. Register IPC handlers
   registerHandlers(
     configStore,
@@ -56,11 +59,15 @@ app.whenReady().then(async () => {
     sprintStatusReader,
     workspaceStore,
     dailySummaryService,
-    () => mainWindow!
+    () => mainWindow!,
+    qaPlanService
   )
 
   // 5. Start scheduler (US-013: 09:00 sync, US-017: 09:10 focus)
   scheduler.start()
+
+  // QA วันนี้: แผนต้องอัปเดตก่อน 09:00 ทุกวัน
+  qaPlanService.start()
 })
 
 // macOS: เปิด window ใหม่เมื่อ click dock icon

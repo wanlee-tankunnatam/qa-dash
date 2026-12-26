@@ -1,0 +1,294 @@
+// แผน QA รายวันแบบต่อเนื่อง — pure functions (ไม่ import อะไร ทดสอบด้วย node ได้ตรง ๆ)
+// กติกา: ใบที่วางวันไว้แล้วอยู่ที่เดิม · ค้างแล้วเลื่อนไปวันนี้ · วันล้นดันไปวันทำงานถัดไป
+
+export interface QaIssue {
+  key: string
+  summary: string
+  status: string
+  priority: string
+  type: string
+  assignee: string
+  reporter: string
+  created: string
+  updated: string
+  dueDate?: string
+  parentKey?: string
+  parentSummary?: string
+  labels?: string[]
+}
+
+export interface PlanItem {
+  day: string
+  moved: number
+}
+
+export interface PlanState {
+  plan: Record<string, PlanItem>
+  ticked: Record<string, string> // key → YYYY-MM-DD ที่ติ๊กว่าทำแล้ว
+  plannedOn?: string
+  featureDays?: Record<string, string[]> // วันที่ไม่รับคิวตั๋ว → ใบที่ถูกเลื่อนออกจากวันนั้น
+  leaveDays?: string[] // ในจำนวนนั้น วันไหนคือลางาน (ที่เหลือคือเทสฟีเจอร์ทั้งวัน)
+}
+
+export const QA_PROJECTS: Record<string, string> = {
+  TKRD: 'takra-radar',
+  TKH: 'takra-hub',
+  TAKRA: 'takra-ai',
+  TAK: 'takra-rerun',
+  TI: 'takra-insight',
+  SRS: 'seminar-registration',
+}
+// 0 = อาทิตย์ (ตาม Date.getDay)
+export const QA_FOCUS: Record<number, string[]> = {
+  1: ['TKRD'],
+  2: ['TKH'],
+  3: ['TAK'],
+  4: ['TI', 'SRS'],
+  5: ['TAKRA'],
+}
+export const CAPACITY = 8
+const SLOTS_FOCUS = 3
+const HORIZON = 5
+const HOLIDAYS = new Set(['2026-12-31', '2027-01-01'])
+const PRIORITY: Record<string, number> = { Highest: 40, High: 25, Medium: 10, Low: 3, Lowest: 1 }
+const RISK_WORDS = ['ชำระ', 'คืนเงิน', 'จ่าย', 'ค่าคอม', 'subscription', 'payment', 'beam', 'security',
+  'รั่ว', 'ข้ามร้าน', 'สิทธิ์', 'ระงับ', 'login', 'เข้าสู่ระบบ']
+
+export const projectOf = (key: string): string => key.split('-')[0]
+
+export function localYMD(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+const parseYMD = (s: string): Date => new Date(`${s}T12:00:00`)
+const addDays = (s: string, n: number): string => {
+  const d = parseYMD(s)
+  d.setDate(d.getDate() + n)
+  return localYMD(d)
+}
+
+export function workdays(from: string, count: number): string[] {
+  const out: string[] = []
+  for (let d = from; out.length < count; d = addDays(d, 1)) {
+    const dow = parseYMD(d).getDay()
+    if (dow !== 0 && dow !== 6 && !HOLIDAYS.has(d)) out.push(d)
+  }
+  return out
+}
+
+/** วันทำงานที่ยังรับคิวตั๋วได้ (ข้ามวันเทสฟีเจอร์) */
+export function openDays(from: string, count: number, featureDays: Record<string, string[]> = {}): string[] {
+  return workdays(from, count + Object.keys(featureDays).length)
+    .filter((d) => !(d in featureDays))
+    .slice(0, count)
+}
+
+/** วันทำงานก่อนหน้า (จันทร์ → ศุกร์) */
+export function prevWorkday(today: string): string {
+  let d = addDays(today, -1)
+  while (workdays(d, 1)[0] !== d) d = addDays(d, -1)
+  return d
+}
+
+export const nextDay = (ymd: string): string => addDays(ymd, 1)
+
+/** งานที่พิมพ์เอง นอกเหนือจากตั๋ว เช่น เตรียมคอมสำหรับเทส */
+export interface ExtraTask {
+  id: string
+  day: string
+  text: string
+  done: boolean
+}
+
+export type ExtraAction =
+  | { type: 'add'; day: string; text: string }
+  | { type: 'tick'; id: string; done: boolean }
+  | { type: 'remove'; id: string }
+
+export function applyExtra(list: ExtraTask[], action: ExtraAction, today: string, id: string): ExtraTask[] {
+  if (action.type === 'add') {
+    const text = action.text.trim()
+    if (!text || !/^\d{4}-\d{2}-\d{2}$/.test(action.day)) return list
+    // จดย้อนหลัง = ทำไปแล้ว
+    return [...list, { id, day: action.day, text, done: action.day < today }]
+  }
+  if (action.type === 'remove') return list.filter((t) => t.id !== action.id)
+  return list.map((t) =>
+    t.id !== action.id
+      ? t
+      : // ติ๊กงานที่ค้างมา ให้นับเป็นงานของวันที่ทำเสร็จ
+        { ...t, done: action.done, day: action.done && !t.done && t.day < today ? today : t.day }
+  )
+}
+
+/** งานของวันที่เลือก · วันปัจจุบันรวมงานที่ค้างมาและงานที่ทำในวันหยุดก่อนหน้าวันนั้นด้วย */
+export function extrasFor(list: ExtraTask[], day: string, current: boolean, today: string): ExtraTask[] {
+  return list.filter((t) => t.day === day || (current && ((!t.done && t.day < day) || t.day === today)))
+}
+
+export interface QaPast {
+  day: string
+  moved: QaIssue[]
+}
+
+export const ageDays = (issue: QaIssue, today: string): number =>
+  Math.round((parseYMD(today).getTime() - parseYMD(issue.updated.slice(0, 10)).getTime()) / 864e5)
+
+export function score(issue: QaIssue, fresh: Set<string>, today: string): number {
+  let s = PRIORITY[issue.priority] ?? 10
+  if (fresh.has(issue.key)) s += 20
+  if (RISK_WORDS.some((w) => issue.summary.toLowerCase().includes(w))) s += 15
+  if (issue.type === 'Bug') s += 10
+  if (issue.dueDate && issue.dueDate < today) s += 10
+  if (ageDays(issue, today) > 30) s -= 10
+  return s
+}
+
+export interface ReplanInput {
+  ready: QaIssue[] // ตั๋ว Ready to test ทั้งหมด ณ ตอนนี้
+  entered: Set<string> // เพิ่งเข้า Ready to test ตั้งแต่แผนก่อน
+  fresh: Set<string> // เข้าใน 3 วัน (ใช้ให้คะแนน)
+  today: string
+}
+
+/** คืน state ใหม่ (ไม่แก้ของเดิม) กับ key ที่ออกจากแผนเพราะทำเสร็จ/ออกจาก Ready to test */
+export function replan(prev: PlanState, input: ReplanInput): { state: PlanState; finished: string[] } {
+  const { ready, entered, fresh, today } = input
+  const plan: Record<string, PlanItem> = {}
+  for (const [k, v] of Object.entries(prev.plan)) plan[k] = { ...v }
+  const ticked = { ...prev.ticked }
+  const firstRun = prev.plannedOn !== today
+  const queue = new Map(ready.filter((i) => i.type !== 'Epic').map((i) => [i.key, i]))
+  const featureDays: Record<string, string[]> = {}
+  for (const [d, keys] of Object.entries(prev.featureDays ?? {})) if (d >= today) featureDays[d] = [...keys]
+  const start = openDays(today, 1, featureDays)[0]
+
+  for (const [key, on] of Object.entries(ticked)) {
+    // ออกจาก Ready to test แล้ว หรือ dev ส่งกลับมาใหม่หลังวันที่ติ๊ก
+    if (!queue.has(key) || (entered.has(key) && on < today)) delete ticked[key]
+  }
+  // ใบที่ติ๊กวันนี้ยังอยู่ในคิว (ขีดฆ่า) จนถึงเช้าวันถัดไป
+  const finished = Object.keys(plan).filter((k) => !queue.has(k) || (k in ticked && ticked[k] < today))
+  for (const k of finished) delete plan[k]
+
+  for (const [key, item] of Object.entries(plan)) {
+    if (item.day < start || item.day in featureDays) {
+      // จำไว้ว่าใบไหนถูกเลื่อนออกจากวันเทสฟีเจอร์ จะได้คืนที่เดิมถ้ายกเลิก
+      featureDays[item.day]?.push(key)
+      item.day = openDays(item.day < start ? start : item.day, 1, featureDays)[0]
+      item.moved += 1
+    }
+  }
+
+  const free = (key: string) => !(key in plan) && !(key in ticked)
+
+  // ของด่วนที่เพิ่งเข้าแทรกวันนี้ได้ ที่เหลือรอช่องว่าง
+  const jump = new Set<string>()
+  for (const [key, i] of queue) {
+    const urgent = i.priority === 'Highest' || (i.priority === 'High' && i.type === 'Bug')
+    if (urgent && entered.has(key) && free(key)) {
+      plan[key] = { day: start, moved: 0 }
+      jump.add(key)
+    }
+  }
+
+  const rank = (a: string, b: string) =>
+    Number(jump.has(b)) - Number(jump.has(a)) ||
+    plan[b].moved - plan[a].moved ||
+    score(queue.get(b)!, fresh, today) - score(queue.get(a)!, fresh, today) ||
+    a.localeCompare(b)
+
+  for (let day = start; Object.values(plan).some((v) => v.day >= day); ) {
+    const keys = Object.keys(plan).filter((k) => plan[k].day === day).sort(rank)
+    const next = openDays(addDays(day, 1), 1, featureDays)[0]
+    for (const k of keys.slice(CAPACITY)) plan[k] = { day: next, moved: plan[k].moved + 1 }
+    day = next
+  }
+
+  const best = [...queue.values()].sort(
+    (a, b) => score(b, fresh, today) - score(a, fresh, today) || a.created.localeCompare(b.created)
+  )
+  for (const day of openDays(today, HORIZON, featureDays)) {
+    if (day === today && !firstRun) continue // ไม่เติมงานเพิ่มกลางวัน
+    const focus = QA_FOCUS[parseYMD(day).getDay()] ?? []
+    while (Object.values(plan).filter((v) => v.day === day).length < CAPACITY) {
+      const pool = best.filter((i) => free(i.key) && (ageDays(i, today) <= 30 || i.priority === 'Highest'))
+      if (!pool.length) break
+      const have = Object.keys(plan).filter((k) => plan[k].day === day && focus.includes(projectOf(k))).length
+      const focused = have < SLOTS_FOCUS ? pool.filter((i) => focus.includes(projectOf(i.key))) : []
+      plan[(focused[0] ?? pool[0]).key] = { day, moved: 0 }
+    }
+  }
+  const leaveDays = (prev.leaveDays ?? []).filter((d) => d in featureDays)
+  return { state: { plan, ticked, plannedOn: today, featureDays, leaveDays }, finished }
+}
+
+/** กำหนด/ยกเลิกวันเทสฟีเจอร์ทั้งวัน แล้วขยับเฉพาะคิวของวันที่โดนผลกระทบ */
+export function setFeatureDay(
+  prev: PlanState,
+  day: string,
+  on: boolean,
+  input: ReplanInput,
+  leave = false
+): PlanState {
+  const featureDays = { ...prev.featureDays }
+  const plan = { ...prev.plan }
+  if (on) {
+    featureDays[day] ??= []
+  } else {
+    for (const key of featureDays[day] ?? []) {
+      if (plan[key]) plan[key] = { day, moved: Math.max(0, plan[key].moved - 1) }
+    }
+    delete featureDays[day]
+  }
+  const leaveDays = (prev.leaveDays ?? []).filter((d) => d !== day)
+  if (on && leave) leaveDays.push(day)
+  const next: PlanState = { ...prev, plan, featureDays, leaveDays }
+  // entered ว่าง: การกดปุ่มไม่ใช่การดึงรอบใหม่ ห้ามแทรกของด่วนซ้ำ
+  return replan(next, { ...input, entered: new Set() }).state
+}
+
+/** ติ๊ก/เอาติ๊กออก โดยไม่จัดแผนใหม่ — ใบยังอยู่ในคิวของวันนั้นจนเช้าถัดไป */
+export function setTick(prev: PlanState, key: string, done: boolean, today: string): PlanState {
+  const ticked = { ...prev.ticked }
+  if (done) ticked[key] = today
+  else delete ticked[key]
+  return { ...prev, ticked }
+}
+
+export interface QaSnapshot {
+  fetchedAt: string
+  ready: QaIssue[]
+  entered: string[]
+  fresh: string[]
+  created: QaIssue[]
+  mine: QaIssue[]
+  waiting: QaIssue[]
+  yesterday?: { day: string; moved: QaIssue[] } // ใบที่เราย้ายออกจาก Ready to test ในวันทำงานก่อนหน้า
+  missing?: QaIssue[] // ฟีเจอร์ของ dev ที่ยังไม่มีตั๋วออกแบบหรือเคส
+}
+
+export interface QaView {
+  state: PlanState
+  snapshot: QaSnapshot | null
+  baseUrl: string
+  error: string | null
+  refreshing: boolean
+  reports?: import('./qacases.js').CaseReport[]
+  runPins?: string[]
+  reportsError?: string | null
+  dismissed?: string[]
+  history?: Record<string, DayLog>
+  extras?: ExtraTask[]
+}
+
+export interface DayLog {
+  planned: string[]
+  done: string[]
+}
+
+export interface QaDetail {
+  description: string
+  lastComment: string | null
+}

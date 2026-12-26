@@ -3,8 +3,17 @@ import { createRouter, createWebHashHistory } from 'vue-router'
 const routes = [
   {
     path: '/',
+    redirect: '/qa-today', // หน้าแรกคือแผน QA
+  },
+  {
+    path: '/daily-board',
     name: 'home',
     component: () => import('@renderer/pages/HomePage.vue'),
+  },
+  {
+    path: '/qa-today',
+    name: 'qa-today',
+    component: () => import('@renderer/pages/QaTodayPage.vue'),
   },
   {
     path: '/qa',

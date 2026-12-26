@@ -11,6 +11,7 @@ import type { StartMyDayContext } from '../main/services/DraftService.js'
 import type { SprintStatusResult } from '../shared/types/sprint.js'
 import type { Workspace } from '../shared/types/workspace.js'
 import type { DailySummary } from '../shared/types/summary.js'
+import type { QaView, QaDetail, QaPast, ExtraAction } from '../shared/qaplan.js'
 
 // qaApi — typed interface ที่ renderer เข้าถึงได้ผ่าน window.qaApi
 const qaApi = {
@@ -175,6 +176,37 @@ const qaApi = {
 
   setWorkspacePreference: (workspaceId: string): Promise<void> =>
     ipcRenderer.invoke(IpcChannel.WORKSPACES_PREFERENCE_SET as string, workspaceId),
+
+  // QA วันนี้
+  getQaPlan: (): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_GET as string),
+
+  refreshQaPlan: (): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_REFRESH as string),
+
+  tickQaPlan: (key: string, done: boolean): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_TICK as string, key, done),
+
+  setQaFeatureDay: (day: string, on: boolean, leave = false): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_FEATURE_DAY as string, day, on, leave),
+
+  qaExtraTask: (action: ExtraAction): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_EXTRA as string, action),
+
+  getQaPast: (day: string): Promise<QaPast> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_PAST as string, day),
+
+  dismissQaDesign: (key: string): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_DISMISS as string, key),
+
+  getQaDetail: (key: string): Promise<QaDetail> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_DETAIL as string, key),
+
+  onQaPlanUpdated: (callback: () => void): (() => void) => {
+    const handler = () => callback()
+    ipcRenderer.on(IpcChannel.QA_PLAN_UPDATED as string, handler)
+    return () => ipcRenderer.removeListener(IpcChannel.QA_PLAN_UPDATED as string, handler)
+  },
 
   // Shell
   openExternal: (url: string): Promise<void> =>

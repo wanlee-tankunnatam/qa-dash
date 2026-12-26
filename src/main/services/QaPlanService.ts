@@ -1,0 +1,302 @@
+import { app, BrowserWindow, Notification, powerMonitor } from 'electron'
+import Store from 'electron-store'
+import { randomUUID } from 'crypto'
+import { existsSync, readFileSync, readdirSync } from 'fs'
+import { join } from 'path'
+import type { ConfigStore } from './ConfigStore.js'
+import type { JiraClient } from './JiraClient.js'
+import { IpcChannel } from '../../shared/types/ipc.js'
+import { QA_PROJECTS, localYMD, nextDay, applyExtra, openDays, prevWorkday, replan, setFeatureDay, setTick } from '../../shared/qaplan.js'
+import type { DayLog, ExtraAction, ExtraTask, PlanState, QaDetail, QaPast, QaSnapshot, QaView } from '../../shared/qaplan.js'
+import { REPORTS_SITE, countCases, missingDesign, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
+import type { CaseReport } from '../../shared/qacases.js'
+
+const REFRESH_AT = { hour: 8, minute: 30 }
+const CHECK_EVERY_MS = 5 * 60_000
+
+interface Schema {
+  state?: PlanState
+  snapshot?: QaSnapshot
+  runs?: Record<string, string>
+  reports?: CaseReport[]
+  runPins?: string[]
+  dismissed?: string[]
+  history?: Record<string, DayLog> // คิวของแต่ละวันและใบที่ติ๊ก
+  extras?: ExtraTask[] // งานอื่น ๆ ที่พิมพ์เอง
+}
+
+export class QaPlanService {
+  private store = new Store<Schema>({ name: 'qaplan' })
+  private running: Promise<QaView> | null = null
+  private error: string | null = null
+  private reportsError: string | null = null
+
+  constructor(private configStore: ConfigStore, private jiraClient: JiraClient) {
+    this.importScriptState()
+  }
+
+  /** เช็คตอนเปิดแอป ตอนเครื่องตื่น และทุก 5 นาที — ครอบกรณีปิดฝาเครื่องหรือเน็ตล่มตอน 08:30 */
+  start(): void {
+    const check = () => {
+      if (this.isStale()) this.refresh().catch((e: Error) => console.error('[QaPlan]', e.message))
+    }
+    check()
+    setInterval(check, CHECK_EVERY_MS)
+    powerMonitor.on('resume', check)
+  }
+
+  private isStale(now = new Date()): boolean {
+    const fetched = this.store.get('snapshot')?.fetchedAt
+    if (!fetched || !this.store.get('reports') || !this.store.get('snapshot')?.yesterday) return true
+    const last = new Date(fetched)
+    if (localYMD(last) !== localYMD(now)) return true
+    const due = new Date(now)
+    due.setHours(REFRESH_AT.hour, REFRESH_AT.minute, 0, 0)
+    return now >= due && last < due
+  }
+
+  view(): QaView {
+    return {
+      state: this.store.get('state') ?? { plan: {}, ticked: {} },
+      snapshot: this.store.get('snapshot') ?? null,
+      baseUrl: this.jira()?.baseUrl ?? '',
+      error: this.error,
+      refreshing: this.running !== null,
+      reports: this.store.get('reports') ?? [],
+      runPins: this.store.get('runPins') ?? [],
+      reportsError: this.reportsError,
+      dismissed: this.store.get('dismissed') ?? [],
+      history: this.store.get('history') ?? {},
+      extras: this.store.get('extras') ?? [],
+    }
+  }
+
+  refresh(): Promise<QaView> {
+    this.running ??= this.pull().finally(() => {
+      this.running = null
+      this.broadcast()
+    })
+    // view() หลัง finally เพื่อให้ refreshing = false
+    return this.running.then(() => this.view())
+  }
+
+  tick(key: string, done: boolean): QaView {
+    const state = this.store.get('state') ?? { plan: {}, ticked: {} }
+    const today = localYMD(new Date())
+    this.store.set('state', setTick(state, key, done, today))
+    this.log(today, (d) => ({ ...d, done: done ? [...new Set([...d.done, key])] : d.done.filter((k) => k !== key) }))
+    return this.view()
+  }
+
+  /** ดูย้อนหลัง: ใบที่เราย้ายออกจาก Ready to test ในวันที่เลือก */
+  async past(day: string): Promise<QaPast> {
+    const jira = this.jira()
+    if (!jira) throw new Error('ยังไม่ได้ตั้งค่า Jira')
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day >= localYMD(new Date())) throw new Error('เลือกได้เฉพาะวันที่ผ่านมาแล้ว')
+    return { day, moved: await this.jiraClient.search(this.movedJql(day), jira.baseUrl, jira.email) }
+  }
+
+  private movedJql(day: string): string {
+    return `project in (${Object.keys(QA_PROJECTS).join(',')}) AND status changed FROM "Ready to test" BY currentUser() DURING ("${day}", "${nextDay(day)}")`
+  }
+
+  extra(action: ExtraAction): QaView {
+    const list = this.store.get('extras') ?? []
+    this.store.set('extras', applyExtra(list, action, localYMD(new Date()), randomUUID()))
+    return this.view()
+  }
+
+  private log(day: string, change: (d: DayLog) => DayLog): void {
+    const history = this.store.get('history') ?? {}
+    history[day] = change(history[day] ?? { planned: [], done: [] })
+    this.store.set('history', Object.fromEntries(Object.entries(history).sort().slice(-30)))
+  }
+
+  featureDay(day: string, on: boolean, leave = false): QaView {
+    const snap = this.store.get('snapshot')
+    const today = localYMD(new Date())
+    if (snap && /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= today) {
+      const state = this.store.get('state') ?? { plan: {}, ticked: {} }
+      this.store.set(
+        'state',
+        setFeatureDay(state, day, on, { ready: snap.ready, entered: new Set(), fresh: new Set(snap.fresh), today }, leave)
+      )
+    }
+    return this.view()
+  }
+
+  /** ซ่อนเรื่องที่ไม่ต้องมี test case ออกจากรายการเตือน */
+  dismiss(key: string): QaView {
+    this.store.set('dismissed', [...new Set([...(this.store.get('dismissed') ?? []), key])])
+    const snap = this.store.get('snapshot')
+    if (snap) this.store.set('snapshot', { ...snap, missing: snap.missing?.filter((i) => i.key !== key) })
+    return this.view()
+  }
+
+  detail(key: string): Promise<QaDetail> {
+    const jira = this.jira()
+    if (!jira) throw new Error('ยังไม่ได้ตั้งค่า Jira')
+    return this.jiraClient.getDetail(key, jira.baseUrl, jira.email)
+  }
+
+  private jira(): { baseUrl: string; email: string } | null {
+    const g = this.configStore.getGlobalJira()
+    if (!g?.site || !g.email) return null
+    const baseUrl = g.site.startsWith('http') ? g.site.replace(/\/$/, '') : `https://${g.site}.atlassian.net`
+    return { baseUrl, email: g.email }
+  }
+
+  /** ผลรันจากเว็บรายงาน — ล่มได้โดยไม่กระทบแผน Jira (เก็บของรอบก่อนไว้) */
+  private async pullReports(today: string): Promise<void> {
+    try {
+      const get = async (url: string) => {
+        const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(30_000) })
+        if (!res.ok) throw new Error(`เว็บรายงานตอบ ${res.status}`)
+        return res.text()
+      }
+      const rows = parseHub(await get(`${REPORTS_SITE}index.html`))
+      if (!rows.length) throw new Error('อ่านรายการรายงานจากหน้า hub ไม่ได้')
+      const old = new Map((this.store.get('reports') ?? []).map((r) => [r.url, r]))
+      const out: CaseReport[] = []
+      let failed = 0
+      for (let n = 0; n < rows.length; n += 6) {
+        await Promise.all(
+          rows.slice(n, n + 6).map(async ({ hubKeys, ...row }) => {
+            try {
+              const html = await get(row.url)
+              const counts = countCases(html)
+              const project = row.url.slice(REPORTS_SITE.length).split('/')[1] ?? ''
+              const keys = [...new Set([...hubKeys, ...ticketKeys(html)])]
+              if (counts) out.push({ ...row, project, ...counts, keys })
+            } catch {
+              failed++
+              const prev = old.get(row.url)
+              if (prev) out.push(prev)
+            }
+          })
+        )
+      }
+      out.sort((a, b) => b.updated.localeCompare(a.updated))
+      this.store.set('reports', out)
+      this.store.set('runPins', pinRuns(this.store.get('runPins') ?? [], out, today))
+      this.reportsError = failed ? `เปิดรายงานไม่ได้ ${failed} ชุด ใช้ตัวเลขรอบก่อน` : null
+    } catch (e) {
+      this.reportsError = (e as Error).message
+    }
+  }
+
+  /** เลขตั๋วที่มีเคสเขียนแล้ว: รายงานบนเว็บ + case doc ใน ~/Documents/rf */
+  private writtenKeys(): Set<string> {
+    const keys = new Set((this.store.get('reports') ?? []).flatMap((r) => r.keys ?? []))
+    for (const name of Object.values(QA_PROJECTS)) {
+      const dir = name === 'seminar-registration' ? 'seminar-registration-system' : name
+      for (const sub of ['docs/test-artifacts/case', '_bmad-output/test-artifacts/case']) {
+        const root = join(app.getPath('home'), 'Documents/rf', dir, sub)
+        try {
+          for (const file of readdirSync(root, { recursive: true, encoding: 'utf-8' })) {
+            if (file.endsWith('.md')) ticketKeys(readFileSync(join(root, file), 'utf-8')).forEach((k) => keys.add(k))
+          }
+        } catch {
+          // โปรเจกต์นี้ไม่มีโฟลเดอร์ case ตรงตำแหน่งนี้
+        }
+      }
+    }
+    return keys
+  }
+
+  private async pull(): Promise<QaView> {
+    try {
+      const jira = this.jira()
+      if (!jira) throw new Error('ยังไม่ได้ตั้งค่า Jira ใน Settings')
+      const now = new Date()
+      const today = localYMD(now)
+      const runs = this.store.get('runs') ?? {}
+      const prevDay = Object.keys(runs).filter((d) => d < today).sort().at(-1)
+      const since = prevDay ? new Date(runs[prevDay]) : new Date(now.getTime() - 864e5)
+      const hours = Math.floor((now.getTime() - since.getTime()) / 36e5) + 1
+
+      const all = `project in (${Object.keys(QA_PROJECTS).join(',')})`
+      const rtt = 'status = "Ready to test"'
+      const q = (jql: string) => this.jiraClient.search(jql, jira.baseUrl, jira.email)
+      const changed = (window: string) => q(`${all} AND ${rtt} AND status changed TO "Ready to test" AFTER ${window}`)
+      const tc = ['test case', 'testcase', 'เทสเคส', 'เคสทดสอบ'].map((w) => `summary ~ "${w}"`).join(' OR ')
+      const reportsDone = this.pullReports(today)
+      const last = prevWorkday(today)
+      const moved = q(this.movedJql(last))
+      const [ready, entered, fresh, created, mine, waiting, features, designTickets] = await Promise.all([
+        q(`${all} AND ${rtt}`),
+        changed(`-${hours}h`),
+        changed('-3d'),
+        q(`${all} AND created >= -3d ORDER BY created DESC`),
+        q(`${all} AND assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, updated DESC`),
+        q(`${all} AND status in (BLOCKED, "Need Advise", "In Review") ORDER BY priority DESC, updated DESC`),
+        q(`${all} AND issuetype in (Story, Task) AND statusCategory != Done AND (created >= -30d OR (${rtt} AND updated >= -30d))`),
+        q(`${all} AND (${tc} OR labels = qa-test-design)`),
+      ])
+      await reportsDone
+      const yesterday = { day: last, moved: await moved }
+
+      const snapshot: QaSnapshot = {
+        fetchedAt: now.toISOString(),
+        ready,
+        entered: entered.map((i) => i.key),
+        fresh: fresh.map((i) => i.key),
+        created,
+        mine,
+        waiting,
+        yesterday,
+        missing: missingDesign(features, designTickets, this.store.get('dismissed') ?? [], this.writtenKeys()),
+      }
+      // อ่าน state หลังดึงเสร็จ เพื่อไม่ทับการติ๊กระหว่างรอ
+      const prev = this.store.get('state') ?? { plan: {}, ticked: {} }
+      const { state } = replan(prev, {
+        ready,
+        entered: new Set(snapshot.entered),
+        fresh: new Set(snapshot.fresh),
+        today,
+      })
+      const firstToday = !runs[today]
+      runs[today] = now.toISOString()
+      this.store.set('state', state)
+      this.store.set('snapshot', snapshot)
+      // คิวของวันนี้: จดครั้งแรกของวัน ไว้ดูย้อนหลังในแท็บเมื่อวาน
+      const queue = Object.keys(state.plan).filter((k) => state.plan[k].day === today)
+      if (queue.length) this.log(today, (d) => ({ ...d, planned: d.planned.length ? d.planned : queue }))
+      this.store.set('runs', Object.fromEntries(Object.entries(runs).sort().slice(-30)))
+      this.error = null
+      if (firstToday) this.notify(state, today)
+    } catch (e) {
+      this.error = (e as Error).message
+    }
+    return this.view()
+  }
+
+  private notify(state: PlanState, today: string): void {
+    if (state.leaveDays?.includes(today)) return // ลางาน ไม่ต้องเตือน
+    const day = openDays(today, 1, state.featureDays)[0]
+    const n = Object.values(state.plan).filter((v) => v.day === day).length
+    const body = state.featureDays?.[today] ? 'วันนี้เทสฟีเจอร์ทั้งวัน' : `อัปเดตแผนแล้ว คิว ${n} ใบ`
+    new Notification({ title: 'QA วันนี้', body }).show()
+  }
+
+  private broadcast(): void {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send(IpcChannel.QA_PLAN_UPDATED as string)
+    }
+  }
+
+  /** ครั้งแรก: รับแผนที่สคริปต์ daily_qa_plan.py วางไว้แล้ว จะได้ไม่จัดใหม่ทั้งหมด */
+  private importScriptState(): void {
+    if (this.store.get('state')) return
+    const file = join(app.getPath('documents'), 'other/qa-daily-plan/.state.json')
+    if (!existsSync(file)) return
+    try {
+      const old = JSON.parse(readFileSync(file, 'utf-8'))
+      if (!old.plan) return
+      this.store.set('state', { plan: old.plan, ticked: old.ticked ?? {}, plannedOn: old.planned_on })
+      this.store.set('runs', old.runs ?? {})
+    } catch (e) {
+      console.error('[QaPlan] import failed:', (e as Error).message)
+    }
+  }
+}

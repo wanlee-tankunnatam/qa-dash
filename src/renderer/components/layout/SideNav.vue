@@ -50,7 +50,7 @@ const route = useRoute()
 
 function isActive(path: string): boolean {
   if (path === '/') return route.path === '/'
-  return route.path.startsWith(path)
+  return route.path === path || route.path.startsWith(`${path}/`)
 }
 
 // Inline SVG icon components
@@ -123,7 +123,8 @@ const IconCoverage = () =>
   ])
 
 const navItems = [
-  { to: '/', label: 'Home', icon: IconHome },
+  { to: '/qa-today', label: 'QA วันนี้', icon: IconHome },
+  { to: '/daily-board', label: 'ตารางงานรายวัน', icon: IconToday },
   { to: '/qa', label: 'Tasks', icon: IconDashboard },
   { to: '/sprint', label: 'Sprint', icon: IconSprint },
   { to: '/ai', label: 'AI Terminal', icon: IconAI },

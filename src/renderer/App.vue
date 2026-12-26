@@ -78,8 +78,9 @@ const toastStore = useToastStore()
 const workspacesStore = useWorkspacesStore()
 
 const PAGE_LABELS: Record<string, string> = {
-  home: 'หน้าแรก (ตารางงานรายวัน)',
+  home: 'ตารางงานรายวัน',
   dashboard: 'Dashboard',
+  'qa-today': 'QA วันนี้',
   weekly: 'Weekly View',
   today: 'Today View',
   yesterday: 'Yesterday View',

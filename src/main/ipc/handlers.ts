@@ -12,6 +12,8 @@ import type { SprintStatusReader } from '../services/SprintStatusReader.js'
 import type { WorkspaceStore } from '../services/WorkspaceStore.js'
 import type { DailySummaryService } from '../services/DailySummaryService.js'
 import type { StartMyDayContext } from '../services/DraftService.js'
+import type { QaPlanService } from '../services/QaPlanService.js'
+import type { ExtraAction } from '../../shared/qaplan.js'
 import { getSurroundingLines } from '../utils/markdown.js'
 import { readFile, writeFile } from 'fs/promises'
 
@@ -27,8 +29,22 @@ export function registerHandlers(
   sprintStatusReader: SprintStatusReader,
   workspaceStore: WorkspaceStore,
   dailySummaryService: DailySummaryService,
-  getWindow: () => BrowserWindow
+  getWindow: () => BrowserWindow,
+  qaPlanService: QaPlanService
 ): void {
+  ipcMain.handle(IpcChannel.QA_PLAN_GET as string, () => qaPlanService.view())
+  ipcMain.handle(IpcChannel.QA_PLAN_REFRESH as string, () => qaPlanService.refresh())
+  ipcMain.handle(IpcChannel.QA_PLAN_TICK as string, (_, key: string, done: boolean) =>
+    qaPlanService.tick(key, done)
+  )
+  ipcMain.handle(IpcChannel.QA_PLAN_FEATURE_DAY as string, (_, day: string, on: boolean, leave?: boolean) =>
+    qaPlanService.featureDay(day, on, leave)
+  )
+  ipcMain.handle(IpcChannel.QA_PLAN_EXTRA as string, (_, action: ExtraAction) => qaPlanService.extra(action))
+  ipcMain.handle(IpcChannel.QA_PLAN_PAST as string, (_, day: string) => qaPlanService.past(day))
+  ipcMain.handle(IpcChannel.QA_PLAN_DISMISS as string, (_, key: string) => qaPlanService.dismiss(key))
+  ipcMain.handle(IpcChannel.QA_PLAN_DETAIL as string, (_, key: string) => qaPlanService.detail(key))
+
   ipcMain.handle(IpcChannel.PROJECTS_LIST as string, async () => {
     return configStore.getProjects()
   })
