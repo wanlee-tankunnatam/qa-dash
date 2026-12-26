@@ -1,5 +1,5 @@
 <template>
-  <div class="flex h-screen overflow-hidden bg-slate-900 select-none">
+  <div class="flex h-screen overflow-hidden bg-slate-900">
     <SideNav />
     <main class="flex-1 overflow-hidden flex flex-col min-w-0">
       <RouterView />
