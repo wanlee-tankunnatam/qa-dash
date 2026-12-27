@@ -6,6 +6,7 @@
         v-if="tickable"
         type="checkbox"
         class="mt-1 w-4 h-4 accent-emerald-600"
+        :disabled="locked"
         :checked="!!ticked[i.key]"
         :aria-label="`ทำแล้ว ${i.key}`"
         @change="emit('tick', i.key, ($event.target as HTMLInputElement).checked)"
@@ -47,6 +48,7 @@ const props = defineProps<{
   baseUrl: string
   tickable?: boolean
   showDay?: boolean
+  locked?: boolean // ติ๊กตาม Jira แก้ในแอปไม่ได้
 }>()
 const emit = defineEmits<{ tick: [key: string, done: boolean] }>()
 const details = reactive<Record<string, string>>({})

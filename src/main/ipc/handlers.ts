@@ -43,6 +43,7 @@ export function registerHandlers(
   ipcMain.handle(IpcChannel.QA_PLAN_SYNC as string, () => qaPlanService.syncStatus())
   ipcMain.handle(IpcChannel.QA_PLAN_EXTRA as string, (_, action: ExtraAction) => qaPlanService.extra(action))
   ipcMain.handle(IpcChannel.QA_PLAN_PAST as string, (_, day: string) => qaPlanService.past(day))
+  ipcMain.handle(IpcChannel.QA_PLAN_REPORT as string, (_, from: string, to: string) => qaPlanService.report(from, to))
   ipcMain.handle(IpcChannel.QA_PLAN_DISMISS as string, (_, key: string) => qaPlanService.dismiss(key))
   ipcMain.handle(IpcChannel.QA_PLAN_DETAIL as string, (_, key: string) => qaPlanService.detail(key))
 

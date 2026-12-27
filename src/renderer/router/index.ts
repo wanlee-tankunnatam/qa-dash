@@ -16,6 +16,11 @@ const routes = [
     component: () => import('@renderer/pages/QaTodayPage.vue'),
   },
   {
+    path: '/report',
+    name: 'report',
+    component: () => import('@renderer/pages/ReportPage.vue'),
+  },
+  {
     path: '/qa',
     name: 'dashboard',
     component: () => import('@renderer/pages/DashboardPage.vue'),

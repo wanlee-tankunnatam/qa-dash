@@ -6,9 +6,9 @@ import { join } from 'path'
 import type { ConfigStore } from './ConfigStore.js'
 import type { JiraClient } from './JiraClient.js'
 import { IpcChannel } from '../../shared/types/ipc.js'
-import { QA_PROJECTS, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick } from '../../shared/qaplan.js'
-import type { DayLog, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaSnapshot, QaView } from '../../shared/qaplan.js'
-import { REPORTS_SITE, countCases, missingDesign, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
+import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick } from '../../shared/qaplan.js'
+import type { DayLog, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
+import { REPORTS_SITE, countCases, isTableTicket, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
 
 const REFRESH_AT = { hour: 8, minute: 30 }
@@ -47,7 +47,7 @@ export class QaPlanService {
 
   private isStale(now = new Date()): boolean {
     const fetched = this.store.get('snapshot')?.fetchedAt
-    if (!fetched || !this.store.get('reports') || !this.store.get('snapshot')?.yesterday) return true
+    if (!fetched || !this.store.get('reports')?.some((r) => r.ticket !== undefined) || !this.store.get('snapshot')?.yesterday) return true
     const last = new Date(fetched)
     if (localYMD(last) !== localYMD(now)) return true
     const due = new Date(now)
@@ -96,8 +96,41 @@ export class QaPlanService {
     return { day, moved: await this.jiraClient.search(this.movedJql(day), jira.baseUrl, jira.email) }
   }
 
-  private movedJql(day: string): string {
-    return `project in (${Object.keys(QA_PROJECTS).join(',')}) AND status changed FROM "Ready to test" BY currentUser() DURING ("${day}", "${nextDay(day)}")`
+  /** รายงาน: ใบที่เราย้ายออกจาก Ready to test ทีละวัน + บั๊กที่เราเปิด + งานอื่นที่จดไว้ ในช่วง from..to */
+  async report(from: string, to: string): Promise<QaReport> {
+    const jira = this.jira()
+    if (!jira) throw new Error('ยังไม่ได้ตั้งค่า Jira')
+    const ymd = /^\d{4}-\d{2}-\d{2}$/
+    if (!ymd.test(from) || !ymd.test(to) || from > to) throw new Error('ช่วงวันที่ไม่ถูกต้อง')
+    const today = localYMD(new Date())
+    if (to > today) to = today
+    if (daysBetween(from, to).length > REPORT_MAX_DAYS) throw new Error(`เลือกได้ไม่เกิน ${REPORT_MAX_DAYS} วัน`)
+    const ranges = reportRanges(from, to)
+    const parts: QaReport['parts'] = []
+    for (let n = 0; n < ranges.length; n += 5) {
+      const chunk = ranges.slice(n, n + 5)
+      const moved = await Promise.all(chunk.map((r) => this.jiraClient.search(this.movedJql(r.from, r.to), jira.baseUrl, jira.email)))
+      chunk.forEach((r, k) => parts.push({ ...r, moved: moved[k] }))
+    }
+    const bugs = await this.jiraClient.search(
+      `project in (${Object.keys(QA_PROJECTS).join(',')}) AND reporter = currentUser() AND issuetype = Bug AND created >= "${from}" AND created < "${nextDay(to)}" ORDER BY created ASC`,
+      jira.baseUrl,
+      jira.email
+    )
+    const extras = (this.store.get('extras') ?? []).filter((t) => t.day >= from && t.day <= to)
+    return { from, to, parts, bugs, extras }
+  }
+
+  private mineJql(): string {
+    return `project in (${Object.keys(QA_PROJECTS).join(',')}) AND assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, updated DESC`
+  }
+
+  private mineDoneJql(): string {
+    return `project in (${Object.keys(QA_PROJECTS).join(',')}) AND assignee = currentUser() AND status changed TO Done AFTER startOfDay()`
+  }
+
+  private movedJql(day: string, until = day): string {
+    return `project in (${Object.keys(QA_PROJECTS).join(',')}) AND status changed FROM "Ready to test" BY currentUser() DURING ("${day}", "${nextDay(until)}")`
   }
 
   /** ปุ่ม "อัปเดตสถานะงาน": ถามเฉพาะใบในคิววันนี้ ไม่ต้องดึงใหม่ทั้งหมด */
@@ -108,7 +141,12 @@ export class QaPlanService {
     // ยังไม่เคยอัปเดตวันนี้ → ต้องดึงทั้งรอบ ไม่งั้นจะจัดคิวจากข้อมูลเก่า
     if (!jira || !snap || this.store.get('state')?.plannedOn !== today) return this.refresh()
     try {
-      const checked = await this.checkStatus(today, jira)
+      // งานนอกคิว: ดึงใหม่ด้วย จะได้เห็น task ที่เพิ่งเพิ่มและที่เพิ่งปิด
+      const [mine, mineDone, checked] = await Promise.all([
+        this.jiraClient.search(this.mineJql(), jira.baseUrl, jira.email),
+        this.jiraClient.search(this.mineDoneJql(), jira.baseUrl, jira.email),
+        this.checkStatus(today, jira),
+      ])
       const isReady = (i: QaIssue) => i.status.toLowerCase() === 'ready to test'
       const touched = new Set(checked.map((i) => i.key))
       const ready = [...snap.ready.filter((i) => !touched.has(i.key)), ...checked.filter(isReady)]
@@ -120,7 +158,7 @@ export class QaPlanService {
         this.closedToday(today)
       )
       this.store.set('state', result.state)
-      this.store.set('snapshot', { ...snap, ready, closed: result.closed })
+      this.store.set('snapshot', { ...snap, ready, closed: result.closed, mine, mineDone })
       this.logDone(today, result.closed)
       this.error = null
     } catch (e) {
@@ -230,11 +268,31 @@ export class QaPlanService {
         )
       }
       out.sort((a, b) => b.updated.localeCompare(a.updated))
+      await this.linkTickets(out, today)
       this.store.set('reports', out)
       this.store.set('runPins', pinRuns(this.store.get('runPins') ?? [], out, today))
       this.reportsError = failed ? `เปิดรายงานไม่ได้ ${failed} ชุด ใช้ตัวเลขรอบก่อน` : null
     } catch (e) {
       this.reportsError = (e as Error).message
+    }
+  }
+
+  /** ตารางช่วง 14 วัน: หาตั๋ว [QA] ที่แนบลิงก์ตารางไว้ */
+  private async linkTickets(reports: CaseReport[], today: string): Promise<void> {
+    const jira = this.jira()
+    if (!jira) return
+    for (const r of reports.filter((r) => r.updated >= recentSince(today))) {
+      const name = r.url.split('/').at(-1)!.replace(/\.html.*$/, '')
+      try {
+        const found = await this.jiraClient.search(
+          `project in (${Object.keys(QA_PROJECTS).join(',')}) AND text ~ "\\"${name}\\""`,
+          jira.baseUrl,
+          jira.email
+        )
+        r.ticket = found.find(isTableTicket)?.key ?? ''
+      } catch (e) {
+        console.error('[QaPlan] ticket lookup:', (e as Error).message) // ไม่รู้ ดีกว่าบอกผิดว่าไม่มี
+      }
     }
   }
 
@@ -274,6 +332,7 @@ export class QaPlanService {
       const changed = (window: string) => q(`${all} AND ${rtt} AND status changed TO "Ready to test" AFTER ${window}`)
       const tc = ['test case', 'testcase', 'เทสเคส', 'เคสทดสอบ'].map((w) => `summary ~ "${w}"`).join(' OR ')
       const reportsDone = this.pullReports(today)
+      const mineDone = q(this.mineDoneJql())
       const last = prevWorkday(today)
       const moved = q(this.movedJql(last))
       const [ready, entered, fresh, created, mine, waiting, features, designTickets] = await Promise.all([
@@ -281,7 +340,7 @@ export class QaPlanService {
         changed(`-${hours}h`),
         changed('-3d'),
         q(`${all} AND created >= -3d ORDER BY created DESC`),
-        q(`${all} AND assignee = currentUser() AND statusCategory != Done ORDER BY priority DESC, updated DESC`),
+        q(this.mineJql()),
         q(`${all} AND status in (BLOCKED, "Need Advise", "In Review") ORDER BY priority DESC, updated DESC`),
         q(`${all} AND issuetype in (Story, Task) AND ${rtt} AND updated >= -30d`),
         q(`${all} AND (${tc} OR labels = qa-test-design)`),
@@ -310,6 +369,7 @@ export class QaPlanService {
         this.closedToday(today)
       )
       snapshot.closed = closed
+      snapshot.mineDone = await mineDone
       const firstToday = !runs[today]
       runs[today] = now.toISOString()
       this.store.set('state', state)

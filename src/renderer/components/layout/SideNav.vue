@@ -124,6 +124,7 @@ const IconCoverage = () =>
 
 const navItems = [
   { to: '/qa-today', label: 'QA วันนี้', icon: IconHome },
+  { to: '/report', label: 'รายงาน', icon: IconGapCheck },
   { to: '/daily-board', label: 'ตารางงานรายวัน', icon: IconToday },
   { to: '/qa', label: 'Tasks', icon: IconDashboard },
   { to: '/sprint', label: 'Sprint', icon: IconSprint },

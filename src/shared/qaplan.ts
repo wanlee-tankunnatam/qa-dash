@@ -133,6 +133,119 @@ export interface QaPast {
   moved: QaIssue[]
 }
 
+/** ปิดแล้ว (Done) · ใบที่ย้ายออกจาก Ready to test แต่ยังไม่ปิด = ตีกลับ */
+export const isClosed = (i: QaIssue): boolean => i.statusCategory === 'done' || i.status.toLowerCase() === 'done'
+
+/** รายงานงานที่ทำในช่วงวันที่เลือก */
+export interface QaReport {
+  from: string
+  to: string
+  parts: ReportPart[] // ใบที่เราย้ายออกจาก Ready to test แยกตามวัน (ช่วงยาวเกิน 31 วัน แยกตามเดือน)
+  bugs: QaIssue[] // บั๊กที่เราเปิด
+  extras: ExtraTask[] // งานอื่น ๆ ที่จดไว้ในแอป
+}
+
+export interface ReportPart {
+  from: string
+  to: string
+  moved: QaIssue[]
+}
+
+export const REPORT_MAX_DAYS = 366
+
+/** วันในช่วง from..to (รวมสองปลาย) */
+export function daysBetween(from: string, to: string): string[] {
+  const out: string[] = []
+  for (let d = from; d <= to && out.length <= REPORT_MAX_DAYS; d = nextDay(d)) out.push(d)
+  return out
+}
+
+/** แบ่งช่วงสำหรับดึงจาก Jira: ไม่เกิน 31 วัน = ทีละวัน · ยาวกว่านั้น = ทีละเดือนปฏิทิน */
+export function reportRanges(from: string, to: string): { from: string; to: string }[] {
+  const days = daysBetween(from, to)
+  if (days.length <= 31) return days.map((d) => ({ from: d, to: d }))
+  const out: { from: string; to: string }[] = []
+  for (const d of days) {
+    const last = out[out.length - 1]
+    if (last && last.from.slice(0, 7) === d.slice(0, 7)) last.to = d
+    else out.push({ from: d, to: d })
+  }
+  return out
+}
+
+/** ตัวเลขแยกรายโปรเจกต์ (เฉพาะโปรเจกต์ที่มีงาน เรียงตามจำนวนงาน) */
+export function reportByProject(r: QaReport): { id: string; name: string; moved: number; done: number; back: number; bugs: number }[] {
+  const moved = [...new Map(r.parts.flatMap((p) => p.moved).map((i) => [i.key, i])).values()]
+  return Object.entries(QA_PROJECTS)
+    .map(([id, name]) => {
+      const mine = moved.filter((i) => projectOf(i.key) === id)
+      const done = mine.filter(isClosed).length
+      return { id, name, moved: mine.length, done, back: mine.length - done, bugs: r.bugs.filter((i) => projectOf(i.key) === id).length }
+    })
+    .filter((p) => p.moved + p.bugs > 0)
+    .sort((a, b) => b.moved + b.bugs - (a.moved + a.bugs))
+}
+
+/** รายงานเฉพาะโปรเจกต์เดียว ('' = ทั้งหมด) · งานอื่นที่จดเองไม่มีโปรเจกต์ จึงแสดงเฉพาะตอนดูทั้งหมด */
+export function reportFor(r: QaReport, proj: string): QaReport {
+  if (!proj) return r
+  const mine = (list: QaIssue[]) => list.filter((i) => projectOf(i.key) === proj)
+  return { ...r, parts: r.parts.map((p) => ({ ...p, moved: mine(p.moved) })), bugs: mine(r.bugs), extras: [] }
+}
+
+/** ตัวเลขแยกตาม Epic/ตั๋วแม่ · ใบที่ไม่มีตั๋วแม่รวมเป็นกลุ่ม "ไม่ระบุ Epic" ไว้ท้ายสุด */
+export function reportByEpic(r: QaReport): { key: string; name: string; moved: number; done: number; back: number; bugs: number }[] {
+  const moved = [...new Map(r.parts.flatMap((p) => p.moved).map((i) => [i.key, i])).values()]
+  const groups = new Map<string, { key: string; name: string; moved: number; done: number; back: number; bugs: number }>()
+  const of = (i: QaIssue) => {
+    const key = i.parentKey ?? ''
+    if (!groups.has(key)) groups.set(key, { key, name: key ? (i.parentSummary ?? key) : 'ไม่ระบุ Epic', moved: 0, done: 0, back: 0, bugs: 0 })
+    return groups.get(key)!
+  }
+  for (const i of moved) {
+    const g = of(i)
+    g.moved++
+    if (isClosed(i)) g.done++
+    else g.back++
+  }
+  for (const i of r.bugs) of(i).bugs++
+  return [...groups.values()].sort((a, b) => Number(!a.key) - Number(!b.key) || b.moved + b.bugs - (a.moved + a.bugs))
+}
+
+/** ข้อความสรุปสำหรับคัดลอกไปส่ง */
+export function reportText(r: QaReport, baseUrl: string): string {
+  const keys = (list: QaIssue[]) => [...new Map(list.map((i) => [i.key, i])).values()]
+  const moved = keys(r.parts.flatMap((d) => d.moved))
+  const done = moved.filter(isClosed)
+  const back = moved.filter((i) => !isClosed(i))
+  const extras = r.extras.filter((t) => t.done)
+  const line = (i: QaIssue) => `- ${i.key} ${i.summary} (${i.status})\n  ${baseUrl}/browse/${i.key}`
+  const part = (title: string, list: string[]) => (list.length ? [`${title} ${list.length}`, ...list, ''] : [])
+  const projects = reportByProject(r).map(
+    (p) => `- ${p.name}: ทดสอบ ${p.moved} · ผ่าน ${p.done} · ตีกลับ ${p.back} · เปิดบั๊ก ${p.bugs}`
+  )
+  // ดูโปรเจกต์เดียว → แยกตาม Epic ต่อท้ายด้วย
+  const epics =
+    projects.length === 1
+      ? reportByEpic(r).map(
+          (e) => `- ${e.key ? `${e.key} ` : ''}${e.name}: ทดสอบ ${e.moved} · ผ่าน ${e.done} · ตีกลับ ${e.back} · เปิดบั๊ก ${e.bugs}`
+        )
+      : []
+  return [
+    `สรุปงาน QA ${r.from === r.to ? r.from : `${r.from} ถึง ${r.to}`}`,
+    `ทดสอบ ${moved.length} ใบ · ผ่าน (Done) ${done.length} · ตีกลับ ${back.length} · เปิดบั๊ก ${r.bugs.length} · งานอื่น ${extras.length}`,
+    '',
+    ...(projects.length > 1 ? ['แยกรายโปรเจกต์', ...projects, ''] : []),
+    ...(epics.length ? ['แยกตาม Epic', ...epics, ''] : []),
+    ...part('ผ่าน (Done)', done.map(line)),
+    ...part('ตีกลับ', back.map(line)),
+    ...part('เปิดบั๊ก', r.bugs.map(line)),
+    ...part('งานอื่น', extras.map((t) => `- ${t.day} ${t.text}`)),
+  ]
+    .join('\n')
+    .trim()
+}
+
 export const ageDays = (issue: QaIssue, today: string): number =>
   Math.round((parseYMD(today).getTime() - parseYMD(issue.updated.slice(0, 10)).getTime()) / 864e5)
 
@@ -293,6 +406,7 @@ export interface QaSnapshot {
   fresh: string[]
   created: QaIssue[]
   mine: QaIssue[]
+  mineDone?: QaIssue[] // ตั๋วของเราที่เพิ่งปิดวันนี้
   waiting: QaIssue[]
   yesterday?: { day: string; moved: QaIssue[] } // ใบที่เราย้ายออกจาก Ready to test ในวันทำงานก่อนหน้า
   closed?: QaIssue[] // ใบในคิวที่ออกจาก Ready to test แต่ยังแสดง (ทดสอบจบแล้ว แสดงติ๊กไว้)

@@ -6,12 +6,25 @@
           <h1 class="text-base font-semibold text-slate-800">QA วันนี้</h1>
           <p class="text-xs" :class="updatedToday ? 'text-slate-400' : 'text-rose-600 font-semibold'">{{ fetchedLabel }}<template v-if="!updatedToday"> · วันนี้ยังไม่ได้อัปเดต กดปุ่มด้านขวา</template></p>
         </div>
-        <button
-          class="text-sm font-semibold px-4 py-2 rounded-md text-white disabled:opacity-50"
-          :class="updatedToday ? 'bg-indigo-600 hover:bg-indigo-500' : 'bg-rose-600 hover:bg-rose-500'"
-          :disabled="busy"
-          @click="refresh"
-        >{{ busy ? 'กำลังอัปเดต…' : 'อัปเดตแผนตอนนี้' }}</button>
+        <div class="flex flex-wrap items-center justify-end gap-2">
+          <template v-if="buttonDay">
+            <button
+              v-if="buttonDay in featureDays"
+              class="text-sm font-semibold px-3 py-2 rounded-md bg-amber-100 text-amber-800"
+              @click="setFeatureDay(buttonDay, false)"
+            >ยกเลิก{{ offLabel(buttonDay) }} {{ buttonLabel }}</button>
+            <template v-else>
+              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" @click="setFeatureDay(buttonDay, true)">{{ buttonLabel }} เทสฟีเจอร์ทั้งวัน</button>
+              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" @click="setFeatureDay(buttonDay, true, true)">{{ buttonLabel }} ลางาน</button>
+            </template>
+          </template>
+          <button
+            class="text-sm font-semibold px-4 py-2 rounded-md text-white disabled:opacity-50"
+            :class="updatedToday ? 'bg-indigo-600 hover:bg-indigo-500' : 'bg-rose-600 hover:bg-rose-500'"
+            :disabled="busy"
+            @click="refresh"
+          >{{ busy ? 'กำลังอัปเดต…' : 'อัปเดตแผนตอนนี้' }}</button>
+        </div>
       </div>
       <div class="flex flex-wrap items-center gap-x-4 gap-y-2 px-6 pb-3 text-xs">
         <div v-if="mode === 'plan'" class="flex flex-wrap items-center gap-1.5">
@@ -50,19 +63,7 @@
 
       <template v-else-if="mode === 'plan' && selected === startDay">
         <p v-if="isFeatureToday && isWorkdayToday" class="rounded-lg bg-amber-100 text-amber-900 text-sm px-3 py-2">วันนี้{{ offLabel(today) }} · คิวตั๋วเลื่อนไป {{ dayLabel(startDay) }}</p>
-        <p v-else-if="startDay !== today" class="rounded-lg bg-slate-200 text-slate-700 text-sm px-3 py-2">วันนี้เป็นวันหยุด · งานชุดแรกคือ {{ dayLabel(startDay) }}</p>
-
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <button
-            v-if="actionDay in featureDays"
-            class="rounded-md px-3 py-1.5 font-semibold bg-amber-100 text-amber-800"
-            @click="setFeatureDay(actionDay, false)"
-          >ยกเลิก{{ offLabel(actionDay) }}ของ{{ actionLabel }}</button>
-          <template v-else>
-            <button class="rounded-md px-3 py-1.5 font-semibold bg-white border border-slate-200 text-slate-600" @click="setFeatureDay(actionDay, true)">{{ actionLabel }}เทสฟีเจอร์ทั้งวัน</button>
-            <button class="rounded-md px-3 py-1.5 font-semibold bg-white border border-slate-200 text-slate-600" @click="setFeatureDay(actionDay, true, true)">{{ actionLabel }}ลางาน</button>
-          </template>
-        </div>
+        <p v-else-if="startDay !== today" class="rounded-lg bg-rose-100 text-rose-700 font-semibold text-sm px-3 py-2">วันนี้เป็นวันหยุด · งานชุดแรกคือ {{ dayLabel(startDay) }}</p>
 
         <div class="flex flex-wrap items-center gap-2">
           <button class="text-sm font-semibold rounded-md bg-emerald-600 hover:bg-emerald-500 text-white px-4 py-2 disabled:opacity-50" :disabled="syncing" @click="syncStatus">
@@ -81,6 +82,15 @@
             <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.issues.length }} ใบ</p>
             <QaTicketList v-bind="shared" :issues="g.issues" tickable @tick="tick" />
           </div>
+          <h3 class="text-sm font-semibold text-slate-700 pt-2">งานนอกคิว (assign ให้คุณ) · {{ inProj(side).length + inProj(sideDone).length }} ใบ</h3>
+          <p class="text-xs text-slate-400">เปิดหรืออัปเดตใน 14 วัน · task ใหม่เข้ามาเมื่อกดอัปเดต · ใบเก่ากว่านี้ดูที่ "แสดง: ตั๋วของฉัน"</p>
+          <QaTicketList v-bind="shared" :issues="inProj(side)" />
+          <QaTicketList v-if="inProj(sideDone).length" v-bind="shared" :issues="inProj(sideDone)" :ticked="doneMap" tickable locked />
+          <template v-if="noTicketTables.length">
+            <h3 class="text-sm font-semibold text-rose-700 pt-2">ตาราง test case ที่ยังไม่มีตั๋ว · {{ noTicketTables.length }}</h3>
+            <p class="text-xs text-slate-400">อัปเดตใน 14 วัน และไม่พบตั๋ว [QA] ที่แนบลิงก์ตารางนี้</p>
+            <QaReportList :reports="noTicketTables" no-ticket @copy="copyTableTitle" @dismiss="dismiss" />
+          </template>
           <QaExtraList :tasks="extraTasks" :day="startDay" placeholder="งานอื่นของวันนี้ เช่น เตรียมคอมสำหรับเทส" @action="extraAction" />
           <template v-if="!isFeatureToday">
             <h3 class="text-sm font-semibold text-slate-700 pt-2">รันเคสจากรายงาน</h3>
@@ -119,7 +129,10 @@
         <p v-if="pastError" class="text-xs rounded-lg bg-rose-50 text-rose-700 px-3 py-2">{{ pastError }}</p>
         <p v-if="pastLoading" class="text-xs text-slate-400">กำลังดึง…</p>
         <h3 class="text-sm font-semibold text-slate-700">ใบที่คุณย้ายออกจาก Ready to test · {{ inProj(yMoved).length }} ใบ</h3>
-        <QaTicketList v-bind="shared" :issues="inProj(yMoved)" />
+        <h4 class="text-xs font-semibold text-emerald-700">✓ Done · {{ inProj(yMovedDone).length }} ใบ</h4>
+        <QaTicketList v-bind="shared" :issues="inProj(yMovedDone)" />
+        <h4 class="text-xs font-semibold text-rose-700 pt-1">↩ ตีกลับ To Do · {{ inProj(yMovedBack).length }} ใบ</h4>
+        <QaTicketList v-bind="shared" :issues="inProj(yMovedBack)" />
         <h3 class="text-sm font-semibold text-slate-700 pt-2">อยู่ในคิววันนั้นแต่ยังไม่เสร็จ · {{ inProj(yLeft).length }} ใบ</h3>
         <p v-if="!yLog" class="text-xs text-slate-400">ไม่มีบันทึกคิวของวันนั้น (แอปจดคิวรายวันตั้งแต่ 26 ธ.ค. เก็บย้อนหลัง 30 วันที่มีคิว)</p>
         <QaTicketList v-else v-bind="shared" :issues="inProj(yLeft)" show-day />
@@ -128,11 +141,6 @@
       <template v-else-if="mode === 'plan'">
         <div class="flex flex-wrap items-center gap-3">
           <h2 class="text-base font-bold text-slate-700">{{ dayLabel(selected) }} · {{ dayIssues.length }} ใบ</h2>
-          <button v-if="selected in featureDays" class="text-xs rounded-md bg-amber-100 text-amber-800 px-3 py-1.5" @click="setFeatureDay(selected, false)">ยกเลิก{{ offLabel(selected) }}</button>
-          <template v-else>
-            <button class="text-xs rounded-md border border-slate-200 bg-white text-slate-600 px-3 py-1.5" @click="setFeatureDay(selected, true)">เทสฟีเจอร์ทั้งวัน</button>
-            <button class="text-xs rounded-md border border-slate-200 bg-white text-slate-600 px-3 py-1.5" @click="setFeatureDay(selected, true, true)">ลางาน</button>
-          </template>
         </div>
         <QaExtraList :tasks="extraTasks" :day="selected" placeholder="จดงานล่วงหน้าของวันนี้" @action="extraAction" />
         <p v-if="!dayIssues.length" class="text-xs text-slate-400">{{ selected in featureDays ? `${offLabel(selected)} · ไม่มีคิวตั๋ว` : 'ยังไม่มีคิวของวันนี้ (แผนล่วงหน้า 5 วันทำงาน)' }}</p>
@@ -158,6 +166,9 @@
             <button class="text-xs text-slate-400 hover:text-slate-600 shrink-0" @click="dismiss(i.key)">ไม่ต้องมี</button>
           </li>
         </ul>
+
+        <h2 class="text-sm font-semibold text-slate-700">ตาราง test case ที่ยังไม่มีตั๋ว ({{ noTicketTables.length }})</h2>
+        <QaReportList v-if="noTicketTables.length" :reports="noTicketTables" no-ticket @copy="copyTableTitle" @dismiss="dismiss" />
 
         <h2 class="text-sm font-semibold text-slate-700">รายงานที่ยังมีงานค้าง</h2>
         <p class="text-xs text-slate-400">ตัวเลขจากเว็บ qa-test-reports · บันทึกผลในหน้ารายงานเหมือนเดิม</p>
@@ -207,10 +218,11 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import QaTicketList from '@renderer/components/shared/QaTicketList.vue'
 import QaReportList from '@renderer/components/shared/QaReportList.vue'
 import QaExtraList from '@renderer/components/shared/QaExtraList.vue'
-import { designQueue, designTitle, isReady } from '@shared/qacases'
+import { designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
-import { QA_PROJECTS, ageDays, extrasFor, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
+import { QA_PROJECTS, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
+import type { CaseReport } from '@shared/qacases'
 import type { ExtraAction, QaIssue, QaPast, QaView } from '@shared/qaplan'
 
 interface Round { id: string; title: string; issues: QaIssue[] }
@@ -274,8 +286,13 @@ const upcomingFeatureDays = computed(() => Object.keys(featureDays.value).filter
 // วันหยุด: ปุ่มลางาน / เทสฟีเจอร์ หมายถึงวันทำงานถัดไป ไม่ใช่วันหยุดนั้น
 const isWorkdayToday = computed(() => workdays(today.value, 1)[0] === today.value)
 const actionDay = computed(() => (isWorkdayToday.value ? today.value : startDay.value))
-const actionLabel = computed(() => (isWorkdayToday.value ? 'วันนี้' : dayLabel(startDay.value)))
 const startDay = computed(() => openDays(today.value, 1, featureDays.value)[0])
+// ปุ่มบนหัวหน้า: ทำกับวันที่กำลังดู (ย้อนหลังและหน้าอื่นไม่แสดง)
+const buttonDay = computed(() => {
+  if (!snap.value || mode.value !== 'plan' || selected.value < today.value) return ''
+  return selected.value === startDay.value ? actionDay.value : selected.value
+})
+const buttonLabel = computed(() => (buttonDay.value === today.value ? 'วันนี้' : shortDay(buttonDay.value)))
 async function setFeatureDay(day: string, on: boolean, leave = false) {
   view.value = await window.qaApi.setQaFeatureDay(day, on, leave)
 }
@@ -314,6 +331,19 @@ const schedule = computed(() => {
   ]
 })
 
+const side = computed(() => sideTasks(snap.value?.mine ?? [], new Set(todayIssues.value.map((i) => i.key)), today.value))
+const sideDone = computed(() =>
+  updatedToday.value ? (snap.value?.mineDone ?? []).filter((i) => !isDesignTicket(i) && !todayIssues.value.some((t) => t.key === i.key)) : []
+)
+const doneMap = computed(() => Object.fromEntries(sideDone.value.map((i) => [i.key, today.value])))
+const noTicketTables = computed(() => {
+  const list = tablesWithoutTicket(view.value?.reports ?? [], view.value?.dismissed ?? [], today.value)
+  return proj.value ? list.filter((r) => r.project === QA_PROJECTS[proj.value]) : list
+})
+async function copyTableTitle(r: CaseReport) {
+  await navigator.clipboard.writeText(tableTicketTitle(r))
+  toast.show('คัดลอกชื่อตั๋วแล้ว', 'success', 2000)
+}
 const designs = computed(() => designQueue(snap.value?.mine ?? []))
 const missing = computed(() => (snap.value?.missing ?? []).filter(isReady))
 const openReports = computed(() => (view.value?.reports ?? []).filter((r) => r.untested || r.fail || r.blocked))
@@ -377,6 +407,9 @@ const yMoved = computed(() => {
   if (selected.value === snap.value?.yesterday?.day) return snap.value.yesterday.moved
   return picked.value?.day === selected.value ? picked.value.moved : []
 })
+// แยกตามสถานะตอนนี้: ปิดแล้ว = Done · ที่เหลือ = ตีกลับ (To Do หรือ dev รับไปแก้ต่อแล้ว)
+const yMovedDone = computed(() => yMoved.value.filter(isClosed))
+const yMovedBack = computed(() => yMoved.value.filter((i) => !isClosed(i)))
 const yLog = computed(() => view.value?.history?.[selected.value])
 const followingWorkday = (ymd: string) => workdays(nextDay(ymd), 1)[0]
 async function pickDay(value: string) {

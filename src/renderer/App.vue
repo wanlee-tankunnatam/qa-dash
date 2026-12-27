@@ -81,6 +81,7 @@ const PAGE_LABELS: Record<string, string> = {
   home: 'ตารางงานรายวัน',
   dashboard: 'Dashboard',
   'qa-today': 'QA วันนี้',
+  report: 'รายงาน',
   weekly: 'Weekly View',
   today: 'Today View',
   yesterday: 'Yesterday View',

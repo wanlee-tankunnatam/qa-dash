@@ -11,7 +11,7 @@ import type { StartMyDayContext } from '../main/services/DraftService.js'
 import type { SprintStatusResult } from '../shared/types/sprint.js'
 import type { Workspace } from '../shared/types/workspace.js'
 import type { DailySummary } from '../shared/types/summary.js'
-import type { QaView, QaDetail, QaPast, ExtraAction } from '../shared/qaplan.js'
+import type { QaView, QaDetail, QaPast, QaReport, ExtraAction } from '../shared/qaplan.js'
 
 // qaApi — typed interface ที่ renderer เข้าถึงได้ผ่าน window.qaApi
 const qaApi = {
@@ -198,6 +198,9 @@ const qaApi = {
 
   getQaPast: (day: string): Promise<QaPast> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_PAST as string, day),
+
+  getQaReport: (from: string, to: string): Promise<QaReport> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_REPORT as string, from, to),
 
   dismissQaDesign: (key: string): Promise<QaView> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_DISMISS as string, key),

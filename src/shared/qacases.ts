@@ -14,6 +14,7 @@ export interface CaseReport {
   fail: number
   blocked: number // พัก + ติดบล็อก
   keys?: string[] // เลขตั๋วที่รายงานอ้างถึง
+  ticket?: string // ตั๋ว [QA] ที่อ้างถึงตารางนี้ · '' = ไม่มี · undefined = ไม่ได้เช็ก (ตารางเก่า)
 }
 
 export const ticketKeys = (text: string): string[] =>
@@ -71,6 +72,14 @@ export function pinRuns(prev: string[], reports: CaseReport[], today: string): s
 export const isDesignTicket = (i: QaIssue): boolean =>
   /test ?case|เทสเคส|เคสทดสอบ/i.test(i.summary) || !!i.labels?.includes('qa-test-design')
 
+/** งานของเรานอกคิวเทส: ตั๋วที่ assign ให้เราและเพิ่งเปิดหรือขยับใน 14 วัน (ไม่นับ Epic และตั๋วออกแบบเคสที่มีหัวข้อของมันแล้ว) */
+export function sideTasks(mine: QaIssue[], queued: Set<string>, today: string): QaIssue[] {
+  const since = recentSince(today)
+  return mine
+    .filter((i) => i.type !== 'Epic' && !isDesignTicket(i) && !queued.has(i.key) && i.updated.slice(0, 10) >= since)
+    .sort((a, b) => b.updated.localeCompare(a.updated))
+}
+
 export const designQueue = (mine: QaIssue[]): QaIssue[] =>
   mine
     .filter(isDesignTicket)
@@ -107,5 +116,20 @@ export function missingDesign(
     .filter((i) => isReady(i) && isFeature(i) && !dismissed.includes(i.key) && !has(i))
     .sort((a, b) => b.created.localeCompare(a.created))
 }
+
+// ตั๋วงานของตาราง = ตั๋วที่ชื่อเป็นงาน QA (ตั๋ว Story / Bug ที่อ้างถึงตารางไม่นับ)
+export const isTableTicket = (i: QaIssue): boolean => /\[QA\]/i.test(i.summary) || isDesignTicket(i)
+
+export const recentSince = (today: string): string => {
+  const d = new Date(`${today}T12:00:00`)
+  d.setDate(d.getDate() - 14)
+  return d.toISOString().slice(0, 10)
+}
+
+/** ตาราง test case ช่วง 14 วันที่ยังไม่มีตั๋ว */
+export const tablesWithoutTicket = (reports: CaseReport[], dismissed: string[], today: string): CaseReport[] =>
+  reports.filter((r) => r.ticket === '' && r.updated >= recentSince(today) && !dismissed.includes(r.url))
+
+export const tableTicketTitle = (r: CaseReport): string => `[QA] ${r.title} - Manual test ${r.total} เคส`
 
 export const designTitle = (i: QaIssue): string => `[Test Case] ออกแบบ Test Case — ${i.summary}`
