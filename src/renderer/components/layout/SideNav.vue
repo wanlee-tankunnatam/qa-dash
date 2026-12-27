@@ -126,11 +126,7 @@ const navItems = [
   { to: '/qa-today', label: 'QA วันนี้', icon: IconHome },
   { to: '/report', label: 'รายงาน', icon: IconGapCheck },
   { to: '/daily-board', label: 'ตารางงานรายวัน', icon: IconToday },
-  { to: '/qa', label: 'Tasks', icon: IconDashboard },
   { to: '/sprint', label: 'Sprint', icon: IconSprint },
-  { to: '/ai', label: 'AI Terminal', icon: IconAI },
-  { to: '/gapcheck', label: 'Gap Check', icon: IconGapCheck },
-  { to: '/coverage', label: 'Test Coverage', icon: IconCoverage },
   { to: '/credentials', label: 'Credentials', icon: IconKey },
   { to: '/settings', label: 'Settings', icon: IconSettings },
 ]

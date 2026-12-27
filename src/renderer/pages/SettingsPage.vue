@@ -376,8 +376,9 @@
             <input
               v-model="jiraToken"
               type="password"
-              placeholder="ATATT3x..."
-              class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              :placeholder="jiraTokenMask || 'ATATT3x...'"
+              :class="jiraTokenMask ? 'placeholder-slate-700' : 'placeholder-slate-400'"
+              class="w-full rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
             />
             <p class="mt-1 text-xs text-slate-400">
               สร้างที่ <span class="font-mono">id.atlassian.com → Security → API tokens</span>
@@ -642,6 +643,8 @@ const jiraEmail = ref('')
 const jiraToken = ref('')
 const jiraSite = ref('')
 const jiraTokenSaved = ref(false)
+const jiraTokenMask = ref('') // ******+4 ตัวท้าย ให้รู้ว่ากรอกไว้แล้ว (ไม่เก็บ token เต็มในหน้าเว็บ)
+const maskToken = (t: string) => `******${t.slice(-4)}`
 const connectionResult = ref<boolean | null>(null)
 
 const canSaveJira = computed(() => !!(jiraEmail.value && jiraSite.value && jiraToken.value))
@@ -655,6 +658,7 @@ async function saveJiraSettings() {
   if (!canSaveJira.value) return
   await window.qaApi.setJiraSettings({ email: jiraEmail.value, site: jiraSite.value })
   await window.qaApi.setCredential('jira-token', jiraToken.value)
+  jiraTokenMask.value = maskToken(jiraToken.value)
   jiraToken.value = ''
   jiraTokenSaved.value = true
 }
@@ -681,8 +685,10 @@ onMounted(async () => {
   if (saved) {
     jiraEmail.value = saved.email
     jiraSite.value = saved.site
-    jiraTokenSaved.value = true
   }
+  const token = await window.qaApi.getCredential('jira-token')
+  jiraTokenSaved.value = !!token
+  jiraTokenMask.value = token ? maskToken(token) : ''
   jiraProjects.value = await window.qaApi.getJiraProjects()
 })
 </script>

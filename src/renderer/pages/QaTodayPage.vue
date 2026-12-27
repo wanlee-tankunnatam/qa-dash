@@ -11,11 +11,12 @@
             <button
               v-if="buttonDay in featureDays"
               class="text-sm font-semibold px-3 py-2 rounded-md bg-amber-100 text-amber-800"
+              :title="buttonLabel"
               @click="setFeatureDay(buttonDay, false)"
-            >ยกเลิก{{ offLabel(buttonDay) }} {{ buttonLabel }}</button>
+            >ยกเลิก{{ offLabel(buttonDay) }}</button>
             <template v-else>
-              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" @click="setFeatureDay(buttonDay, true)">{{ buttonLabel }} เทสฟีเจอร์ทั้งวัน</button>
-              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" @click="setFeatureDay(buttonDay, true, true)">{{ buttonLabel }} ลางาน</button>
+              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" :title="buttonLabel" @click="setFeatureDay(buttonDay, true)">เทสฟีเจอร์ทั้งวัน</button>
+              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" :title="buttonLabel" @click="setFeatureDay(buttonDay, true, true)">ลางาน</button>
             </template>
           </template>
           <button
