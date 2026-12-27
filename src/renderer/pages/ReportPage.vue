@@ -24,13 +24,17 @@
         <input v-model="from" type="date" class="border border-slate-200 rounded px-2 py-1" :max="today" @change="load" />
         <span class="text-slate-400">ถึง</span>
         <input v-model="to" type="date" class="border border-slate-200 rounded px-2 py-1" :max="today" @change="load" />
-        <label class="flex items-center gap-1.5 whitespace-nowrap">
-          <span class="text-slate-400">โปรเจกต์</span>
-          <select v-model="proj" class="border border-slate-200 rounded-md px-2 py-1 bg-white text-slate-700 font-semibold">
-            <option value="">ทั้งหมด</option>
-            <option v-for="(name, id) in QA_PROJECTS" :key="id" :value="id">{{ name }}</option>
-          </select>
-        </label>
+      </div>
+      <div class="flex gap-1 px-6 overflow-x-auto" role="tablist" aria-label="โปรเจกต์">
+        <button
+          v-for="t in tabs"
+          :key="t.id"
+          role="tab"
+          :aria-selected="proj === t.id"
+          class="whitespace-nowrap border-b-2 px-3 py-2 text-sm"
+          :class="proj === t.id ? 'border-indigo-600 text-indigo-700 font-semibold' : 'border-transparent text-slate-500 hover:text-slate-800'"
+          @click="proj = t.id"
+        >{{ t.name }}</button>
       </div>
     </div>
 
@@ -185,6 +189,7 @@ const ranges = [
 const from = ref(firstOfMonth)
 const to = ref(today)
 const proj = ref('')
+const tabs = [{ id: '', name: 'ทั้งหมด' }, ...Object.entries(QA_PROJECTS).map(([id, name]) => ({ id, name }))]
 // รายงานหลังกรองโปรเจกต์ — การ์ด รายการ และตารางรายวันใช้ตัวนี้
 const view = computed(() => (report.value ? reportFor(report.value, proj.value) : null))
 const byProject = computed(() => (report.value ? reportByProject(report.value) : []))
