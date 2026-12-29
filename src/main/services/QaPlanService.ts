@@ -22,6 +22,7 @@ interface Schema {
   reports?: CaseReport[]
   runPins?: string[]
   designs?: DesignQueue
+  checks?: Record<string, string>
   dismissed?: string[]
   history?: Record<string, DayLog> // คิวของแต่ละวันและใบที่ติ๊ก
   extras?: ExtraTask[] // งานอื่น ๆ ที่พิมพ์เอง
@@ -72,7 +73,8 @@ export class QaPlanService {
   // ฟีเจอร์ที่ต้องออกแบบ test case ในแผน (เรียกซ้ำได้ ของเดิมไม่ขยับ)
   private designs(): DesignQueue {
     const prev = this.store.get('designs') ?? {}
-    const missing = this.store.get('snapshot')?.missing
+    const checks = this.store.get('checks') ?? {}
+    const missing = this.store.get('snapshot')?.missing?.filter((i) => !checks[`design:${i.key}`])
     if (!missing) return prev
     const next = planDesigns(prev, missing, this.store.get('dismissed') ?? [], localYMD(new Date()), this.store.get('state')?.featureDays)
     if (JSON.stringify(next) !== JSON.stringify(prev)) this.store.set('designs', next)
@@ -90,6 +92,7 @@ export class QaPlanService {
       runPins: this.store.get('runPins') ?? [],
       roundsFile: this.roundsFile(),
       designs: this.designs(),
+      checks: this.store.get('checks') ?? {},
       reportsError: this.reportsError,
       dismissed: this.store.get('dismissed') ?? [],
       history: this.store.get('history') ?? {},
@@ -107,6 +110,14 @@ export class QaPlanService {
   }
 
   tick(key: string, done: boolean): QaView {
+    // รายการนอกคิวเทส (งานนอกคิว, ออกแบบ test case) เก็บแยก การจัดแผนใหม่จะได้ไม่ลบทิ้ง
+    if (!this.store.get('snapshot')?.ready.some((i) => i.key === key)) {
+      const checks = { ...this.store.get('checks') }
+      if (done) checks[key] = new Date().toISOString()
+      else delete checks[key]
+      this.store.set('checks', checks)
+      return this.view()
+    }
     const state = this.store.get('state') ?? { plan: {}, ticked: {} }
     const today = localYMD(new Date())
     this.store.set('state', setTick(state, key, done, today))
@@ -300,7 +311,13 @@ export class QaPlanService {
       out.sort((a, b) => b.updated.localeCompare(a.updated))
       await this.linkTickets(out, today)
       this.store.set('reports', out)
-      this.store.set('runPins', pinRuns(this.store.get('runPins') ?? [], out, today))
+      // ชุดที่ติ๊กว่าทำแล้วเมื่อวันก่อน ไม่ต้องจองช่องอีก
+      const checks = this.store.get('checks') ?? {}
+      const open = out.filter((r) => {
+        const at = checks[`report:${r.url}`]
+        return !at || localYMD(new Date(at)) === today || r.updated > localYMD(new Date(at))
+      })
+      this.store.set('runPins', pinRuns(this.store.get('runPins') ?? [], open, today))
       this.reportsError = failed ? `เปิดรายงานไม่ได้ ${failed} ชุด ใช้ตัวเลขรอบก่อน` : null
     } catch (e) {
       this.reportsError = (e as Error).message

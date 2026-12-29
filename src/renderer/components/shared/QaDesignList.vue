@@ -2,9 +2,17 @@
   <p v-if="!items.length" class="text-xs text-slate-400">วันนี้ไม่มีฟีเจอร์ในแผน</p>
   <ul v-else class="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
     <li v-for="d in items" :key="d.issue.key" class="flex flex-wrap items-center gap-2 px-3 py-2">
+      <input
+        type="checkbox"
+        class="w-4 h-4 accent-emerald-600"
+        :checked="!!d.done"
+        :disabled="!!d.done && !checks[`design:${d.issue.key}`]"
+        :aria-label="`ออกแบบเคสเสร็จแล้ว ${d.issue.key}`"
+        @change="emit('tick', `design:${d.issue.key}`, ($event.target as HTMLInputElement).checked)"
+      />
       <span class="text-[11px] font-semibold rounded px-1.5" :class="PROJECT_COLOR[projectOf(d.issue.key)]">{{ QA_PROJECTS[projectOf(d.issue.key)] }}</span>
       <button class="font-mono text-xs text-indigo-600 hover:underline" @click="open(d.issue.key)">{{ d.issue.key }}</button>
-      <span v-if="d.done" class="text-[11px] rounded px-1.5 bg-emerald-50 text-emerald-700">✓ ไม่ค้างแล้ว</span>
+      <span v-if="d.done" class="text-[11px] rounded px-1.5 bg-emerald-50 text-emerald-700">✓ เสร็จแล้ว</span>
       <span v-else-if="d.moved" class="text-[11px] rounded px-1.5 bg-amber-100 text-amber-800">เลื่อนมา {{ d.moved }} ครั้ง</span>
       <span class="flex-1 min-w-[12rem] text-sm select-text" :class="d.done ? 'line-through text-slate-300' : 'text-slate-700'">{{ d.issue.summary }}</span>
       <template v-if="!d.done">
@@ -27,8 +35,8 @@ import { designTitle } from '@shared/qacases'
 import { designPrompt } from '@shared/qarounds'
 import type { DesignItem, QaIssue } from '@shared/qaplan'
 
-const props = defineProps<{ items: DesignItem[]; baseUrl: string }>()
-const emit = defineEmits<{ dismiss: [key: string] }>()
+const props = defineProps<{ items: DesignItem[]; baseUrl: string; checks: Record<string, string> }>()
+const emit = defineEmits<{ dismiss: [key: string]; tick: [key: string, done: boolean] }>()
 const toast = useToastStore()
 const copying = ref('')
 const open = (key: string) => window.qaApi.openExternal(`${props.baseUrl}/browse/${key}`)

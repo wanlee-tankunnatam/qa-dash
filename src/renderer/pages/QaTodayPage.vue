@@ -86,7 +86,7 @@
           <p v-if="!sideGroups.length" class="text-xs text-slate-400">ไม่มีรายการ</p>
           <div v-for="g in sideGroups" :key="g.id" class="space-y-1.5">
             <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.issues.length }} ใบ</p>
-            <QaTicketList v-if="g.open.length" v-bind="shared" :issues="g.open" />
+            <QaTicketList v-if="g.open.length" v-bind="shared" :issues="g.open" :ticked="sideChecks.checked" tickable @tick="tick" />
             <QaTicketList v-if="g.done.length" v-bind="shared" :issues="g.done" :ticked="doneMap" tickable locked />
           </div>
           <template v-if="noTicketTables.length">
@@ -96,14 +96,14 @@
           </template>
           <h3 class="text-sm font-semibold text-slate-700 pt-2">ฟีเจอร์ที่ต้องออกแบบ test case · {{ designsOn(startDay).length }}</h3>
           <p class="text-xs text-slate-400">เพิ่มเข้าแผนสัปดาห์ละ {{ DESIGN_PER_WEEK }} ฟีเจอร์ · สัปดาห์นี้ {{ weekDesigns.length }} ฟีเจอร์ เสร็จแล้ว {{ weekDesigns.filter((d) => d.done).length }}</p>
-          <QaDesignList :items="designsOn(startDay)" :base-url="shared.baseUrl" @dismiss="dismiss" />
+          <QaDesignList :checks="view?.checks ?? {}" @tick="tick" :items="designsOn(startDay)" :base-url="shared.baseUrl" @dismiss="dismiss" />
           <QaExtraList :tasks="extraTasks" :day="startDay" placeholder="งานอื่นของวันนี้ เช่น เตรียมคอมสำหรับเทส" @action="extraAction" />
           <template v-if="!isFeatureToday">
             <h3 class="text-sm font-semibold text-slate-700 pt-2">รันเคสจากรายงาน</h3>
             <p v-if="!pinned.length" class="text-xs text-slate-400">ไม่มีชุดค้างของเดือนนี้และเดือนก่อน</p>
-            <QaReportList v-else :reports="pinned" />
+            <QaReportList v-else :reports="pinned" :checks="view?.checks ?? {}" @tick="tick" />
             <h3 class="text-sm font-semibold text-slate-700 pt-2">ออกแบบ test case</h3>
-            <QaTicketList v-bind="shared" :issues="designs" />
+            <QaTicketList v-bind="shared" :issues="designs" :ticked="sideChecks.checked" tickable @tick="tick" />
             <button v-if="missing.length" class="text-xs text-amber-700 hover:underline" @click="mode = 'cases'">
               ฟีเจอร์พร้อมทดสอบที่ยังไม่มี test case {{ missing.length }} ใบ
             </button>
@@ -150,10 +150,10 @@
         </div>
         <QaExtraList :tasks="extraTasks" :day="selected" placeholder="จดงานล่วงหน้าของวันนี้" @action="extraAction" />
         <p v-if="!dayIssues.length" class="text-xs text-slate-400">{{ selected in featureDays ? `${offLabel(selected)} · ไม่มีคิวตั๋ว` : 'ยังไม่มีคิวของวันนี้ (แผนล่วงหน้า 5 วันทำงาน)' }}</p>
-        <QaRoundList v-if="dayIssues.length" :rounds="roundsOf(dayIssues)" :shared="shared" :results="view?.roundsFile?.results" />
+        <QaRoundList v-if="dayIssues.length" tickable @tick="tick" :rounds="roundsOf(dayIssues)" :shared="shared" :results="view?.roundsFile?.results" />
         <template v-if="designsOn(selected).length">
           <h3 class="text-sm font-semibold text-slate-700 pt-2">ฟีเจอร์ที่ต้องออกแบบ test case · {{ designsOn(selected).length }}</h3>
-          <QaDesignList :items="designsOn(selected)" :base-url="shared.baseUrl" @dismiss="dismiss" />
+          <QaDesignList :checks="view?.checks ?? {}" @tick="tick" :items="designsOn(selected)" :base-url="shared.baseUrl" @dismiss="dismiss" />
         </template>
       </template>
 
@@ -200,7 +200,7 @@
           <label class="text-xs text-slate-500 flex items-center gap-1.5"><input v-model="showOld" type="checkbox" /> รวมใบที่นิ่งเกิน 30 วัน</label>
         </div>
         <p class="text-xs text-slate-400">รอบบนสุดด่วนสุด · รอบที่ไม่มีขั้นตอนเขียนไว้ จัดตาม Epic / ใบแม่ สูงสุด 8 ใบ</p>
-        <QaRoundList :rounds="rounds" :shared="shared" :results="view?.roundsFile?.results" show-day />
+        <QaRoundList tickable @tick="tick" :rounds="rounds" :shared="shared" :results="view?.roundsFile?.results" show-day />
       </template>
 
       <template v-else>
@@ -222,7 +222,7 @@ import { buildRounds } from '@shared/qarounds'
 import { designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
-import { DESIGN_PER_WEEK, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
+import { DESIGN_PER_WEEK, applyChecks, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
 import type { CaseReport } from '@shared/qacases'
 import type { ExtraAction, QaIssue, QaPast, QaView } from '@shared/qaplan'
 
@@ -330,7 +330,9 @@ const schedule = computed(() => {
   ]
 })
 
-const side = computed(() => sideTasks(snap.value?.mine ?? [], new Set(todayIssues.value.map((i) => i.key)), today.value))
+// ติ๊กเองของงานนอกคิวและตั๋วออกแบบเคส
+const sideChecks = computed(() => applyChecks(snap.value?.mine ?? [], view.value?.checks ?? {}, today.value))
+const side = computed(() => sideTasks(sideChecks.value.issues, new Set(todayIssues.value.map((i) => i.key)), today.value))
 const sideDone = computed(() =>
   updatedToday.value ? (snap.value?.mineDone ?? []).filter((i) => !isDesignTicket(i) && !todayIssues.value.some((t) => t.key === i.key)) : []
 )
@@ -351,11 +353,17 @@ async function copyTableTitle(r: CaseReport) {
   await navigator.clipboard.writeText(tableTicketTitle(r))
   toast.show('คัดลอกชื่อตั๋วแล้ว', 'success', 2000)
 }
-const designs = computed(() => designQueue(snap.value?.mine ?? []))
+const designs = computed(() => applyChecks(designQueue(snap.value?.mine ?? []), view.value?.checks ?? {}, today.value).issues)
 const missing = computed(() => (snap.value?.missing ?? []).filter(isReady))
 const openReports = computed(() => (view.value?.reports ?? []).filter((r) => r.untested || r.fail || r.blocked))
+const reportDone = (r: CaseReport) => {
+  const at = view.value?.checks?.[`report:${r.url}`]
+  if (!at) return false
+  const day = localYMD(new Date(at))
+  return day < today.value && r.updated <= day
+}
 const pinned = computed(() =>
-  (view.value?.runPins ?? []).flatMap((u) => (view.value?.reports ?? []).filter((r) => r.url === u))
+  (view.value?.runPins ?? []).flatMap((u) => (view.value?.reports ?? []).filter((r) => r.url === u && !reportDone(r)))
 )
 const openIssue = (key: string) => window.qaApi.openExternal(`${view.value?.baseUrl}/browse/${key}`)
 async function copyTitle(i: QaIssue) {

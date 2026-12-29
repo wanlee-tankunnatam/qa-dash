@@ -427,6 +427,7 @@ export interface QaView {
   extras?: ExtraTask[]
   roundsFile?: import('./qarounds.js').RoundsFile | null
   designs?: DesignQueue
+  checks?: Checks
 }
 
 export interface DayLog {
@@ -507,4 +508,20 @@ export function planDesigns(
     }
   }
   return out
+}
+
+// ติ๊ก "เสร็จแล้ว" ของรายการนอกคิวเทส: key หรือ design:key → เวลาที่ติ๊ก (คิวเทสใช้ PlanState.ticked)
+export type Checks = Record<string, string>
+
+/** งานนอกคิว: ใบที่ติ๊กวันนี้ยังอยู่ (ขีดฆ่า) วันถัดไปซ่อน · ตั๋วถูกอัปเดตหลังติ๊ก = กลับมาเป็นงานค้าง */
+export function applyChecks(issues: QaIssue[], checks: Checks, today: string): { issues: QaIssue[]; checked: Checks } {
+  const checked: Checks = {}
+  const visible = issues.filter((i) => {
+    const at = checks[i.key]
+    if (!at || Date.parse(i.updated) > Date.parse(at)) return true
+    if (localYMD(new Date(at)) !== today) return false
+    checked[i.key] = at
+    return true
+  })
+  return { issues: visible, checked }
 }

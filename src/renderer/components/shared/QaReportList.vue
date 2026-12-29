@@ -1,8 +1,16 @@
 <template>
   <ul class="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
     <li v-for="r in reports" :key="r.url" class="flex items-center gap-3 px-3 py-2">
+      <input
+        v-if="checks"
+        type="checkbox"
+        class="w-4 h-4 accent-emerald-600 shrink-0"
+        :checked="!!checks[`report:${r.url}`]"
+        :aria-label="`ทำแล้ว ${r.title}`"
+        @change="emit('tick', `report:${r.url}`, ($event.target as HTMLInputElement).checked)"
+      />
       <div class="flex-1 min-w-0">
-        <p class="text-sm text-slate-700 select-text">{{ r.title }}</p>
+        <p class="text-sm select-text" :class="checks?.[`report:${r.url}`] ? 'line-through text-slate-300' : 'text-slate-700'">{{ r.title }}</p>
         <p class="text-[11px] text-slate-400">
           {{ r.project }} · {{ r.updated }}
           <span v-if="r.ticket === ''" class="ml-1 rounded px-1.5 bg-rose-50 text-rose-700 font-semibold">ยังไม่มีตั๋ว</span>
@@ -24,7 +32,8 @@
 <script setup lang="ts">
 import type { CaseReport } from '@shared/qacases'
 
-defineProps<{ reports: CaseReport[]; noTicket?: boolean }>()
-const emit = defineEmits<{ copy: [report: CaseReport]; dismiss: [url: string] }>()
+// checks = มีช่องติ๊ก "ทำแล้ว"
+defineProps<{ reports: CaseReport[]; noTicket?: boolean; checks?: Record<string, string> }>()
+const emit = defineEmits<{ copy: [report: CaseReport]; dismiss: [url: string]; tick: [key: string, done: boolean] }>()
 const open = (url: string) => window.qaApi.openExternal(url)
 </script>
