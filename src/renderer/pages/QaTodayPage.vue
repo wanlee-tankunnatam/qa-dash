@@ -89,6 +89,13 @@
             <QaTicketList v-if="g.open.length" v-bind="shared" :issues="g.open" :ticked="sideChecks.checked" tickable @tick="tick" />
             <QaTicketList v-if="g.done.length" v-bind="shared" :issues="g.done" :ticked="doneMap" tickable locked />
           </div>
+          <template v-if="waitGroups.length">
+            <h3 class="text-sm font-semibold text-amber-800 pt-2">รอ dev · {{ waitGroups.reduce((n, g) => n + g.items.length, 0) }} ใบ</h3>
+            <div v-for="g in waitGroups" :key="g.id" class="space-y-1.5">
+              <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.items.length }} ใบ</p>
+              <QaWaitList :items="g.items" :base-url="shared.baseUrl" :today="today" />
+            </div>
+          </template>
           <template v-if="noTicketTables.length">
             <h3 class="text-sm font-semibold text-rose-700 pt-2">ตาราง test case ที่ยังไม่มีตั๋ว · {{ noTicketTables.length }}</h3>
             <p class="text-xs text-slate-400">อัปเดตใน 14 วัน และไม่พบตั๋ว [QA] ที่แนบลิงก์ตารางนี้</p>
@@ -218,6 +225,7 @@ import QaReportList from '@renderer/components/shared/QaReportList.vue'
 import QaExtraList from '@renderer/components/shared/QaExtraList.vue'
 import QaRoundList from '@renderer/components/shared/QaRoundList.vue'
 import QaDesignList from '@renderer/components/shared/QaDesignList.vue'
+import QaWaitList from '@renderer/components/shared/QaWaitList.vue'
 import { buildRounds } from '@shared/qarounds'
 import { designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
@@ -330,11 +338,24 @@ const schedule = computed(() => {
   ]
 })
 
+// ใบที่ตามแล้วแต่ยังรอ dev ไม่อยู่ในรายการอื่น
+const notWaiting = (i: { key: string }) => !view.value?.waiting?.[i.key]
+const waitGroups = computed(() =>
+  Object.entries(QA_PROJECTS)
+    .map(([id, name]) => ({
+      id,
+      name,
+      items: Object.values(view.value?.waiting ?? {})
+        .filter((w) => projectOf(w.issue.key) === id && (!proj.value || proj.value === id))
+        .sort((a, b) => a.since.localeCompare(b.since)),
+    }))
+    .filter((g) => g.items.length)
+)
 // ติ๊กเองของงานนอกคิวและตั๋วออกแบบเคส
 const sideChecks = computed(() => applyChecks(snap.value?.mine ?? [], view.value?.checks ?? {}, today.value))
-const side = computed(() => sideTasks(sideChecks.value.issues, new Set(todayIssues.value.map((i) => i.key)), today.value))
+const side = computed(() => sideTasks(sideChecks.value.issues.filter(notWaiting), new Set(todayIssues.value.map((i) => i.key)), today.value))
 const sideDone = computed(() =>
-  updatedToday.value ? (snap.value?.mineDone ?? []).filter((i) => !isDesignTicket(i) && !todayIssues.value.some((t) => t.key === i.key)) : []
+  updatedToday.value ? (snap.value?.mineDone ?? []).filter((i) => notWaiting(i) && !isDesignTicket(i) && !todayIssues.value.some((t) => t.key === i.key)) : []
 )
 // งานนอกคิวแยกตามโปรเจกต์: ใบที่ยังค้างก่อน แล้วใบที่ปิดแล้ววันนี้
 const sideGroups = computed(() =>
@@ -353,7 +374,7 @@ async function copyTableTitle(r: CaseReport) {
   await navigator.clipboard.writeText(tableTicketTitle(r))
   toast.show('คัดลอกชื่อตั๋วแล้ว', 'success', 2000)
 }
-const designs = computed(() => applyChecks(designQueue(snap.value?.mine ?? []), view.value?.checks ?? {}, today.value).issues)
+const designs = computed(() => applyChecks(designQueue(snap.value?.mine ?? []), view.value?.checks ?? {}, today.value).issues.filter(notWaiting))
 const missing = computed(() => (snap.value?.missing ?? []).filter(isReady))
 const openReports = computed(() => (view.value?.reports ?? []).filter((r) => r.untested || r.fail || r.blocked))
 const reportDone = (r: CaseReport) => {
@@ -379,7 +400,7 @@ const projectKey = computed(() => (mode.value === 'all' ? proj.value : ''))
 const designItems = computed(() => Object.values(view.value?.designs ?? {}))
 const designsOn = (day: string) => inProj(designItems.value.filter((d) => d.day === day).map((d) => ({ ...d, key: d.issue.key })))
 const weekDesigns = computed(() => designItems.value.filter((d) => weekOf(d.first) === weekOf(startDay.value)))
-const openKeys = computed(() => new Set((snap.value?.ready ?? []).map((i) => i.key)))
+const openKeys = computed(() => new Set((snap.value?.ready ?? []).filter(notWaiting).map((i) => i.key)))
 const toRounds = (issues: QaIssue[]) => buildRounds(issues, view.value?.roundsFile ?? null, openKeys.value)
 // รอบของรายการตามวัน: เรียงตามโปรเจกต์เหมือนเดิม แล้วตามลำดับคิว
 const roundsOf = (issues: QaIssue[]) => toRounds(groupByProject(inProj(issues)).flatMap((g) => g.issues))
@@ -387,7 +408,7 @@ const rounds = computed(() =>
   toRounds(
     ranked(
       (snap.value?.ready ?? []).filter(
-        (i) => projectOf(i.key) === projectKey.value && i.type !== 'Epic' && matches(i) &&
+        (i) => projectOf(i.key) === projectKey.value && i.type !== 'Epic' && notWaiting(i) && matches(i) &&
           (showOld.value || search.value !== '' || ageDays(i, today.value) <= 30)
       )
     )

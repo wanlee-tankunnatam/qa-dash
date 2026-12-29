@@ -428,6 +428,7 @@ export interface QaView {
   roundsFile?: import('./qarounds.js').RoundsFile | null
   designs?: DesignQueue
   checks?: Checks
+  waiting?: Waiting
 }
 
 export interface DayLog {
@@ -525,3 +526,15 @@ export function applyChecks(issues: QaIssue[], checks: Checks, today: string): {
   })
   return { issues: visible, checked }
 }
+
+/** ตามแล้ว ยังรอ dev: บันทึกในแอปเท่านั้น ใบพวกนี้ไม่เข้าคิว */
+export interface WaitingItem {
+  issue: QaIssue
+  note: string
+  since: string // ISO เวลาที่กด
+}
+export type Waiting = Record<string, WaitingItem>
+
+export const waitingDays = (since: string, today: string): number =>
+  Math.max(0, Math.round((parseYMD(today).getTime() - parseYMD(localYMD(new Date(since))).getTime()) / 864e5))
+

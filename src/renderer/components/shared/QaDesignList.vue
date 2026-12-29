@@ -20,6 +20,7 @@
           {{ copying === d.issue.key ? 'กำลังดึงตั๋ว…' : 'คัดลอก prompt ออกแบบเคส' }}
         </button>
         <button class="text-xs rounded-md border border-slate-200 px-2.5 py-1 text-slate-600" @click="copyTitle(d.issue)">คัดลอกชื่อตั๋ว</button>
+        <QaWaitButton :issue-key="d.issue.key" />
         <button class="text-xs text-slate-400 hover:text-slate-600" @click="emit('dismiss', d.issue.key)">ไม่ต้องมี</button>
       </template>
     </li>
@@ -29,6 +30,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { PROJECT_COLOR } from './projectColor'
+import QaWaitButton from './QaWaitButton.vue'
 import { useToastStore } from '@renderer/stores/toast'
 import { QA_PROJECTS, projectOf } from '@shared/qaplan'
 import { designTitle } from '@shared/qacases'

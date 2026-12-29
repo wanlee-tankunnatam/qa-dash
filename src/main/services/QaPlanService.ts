@@ -7,7 +7,7 @@ import type { ConfigStore } from './ConfigStore.js'
 import type { JiraClient } from './JiraClient.js'
 import { IpcChannel } from '../../shared/types/ipc.js'
 import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick, planDesigns } from '../../shared/qaplan.js'
-import type { DayLog, DesignQueue, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
+import type { DayLog, Waiting, DesignQueue, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
 import { REPORTS_SITE, countCases, isTableTicket, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
 import type { RoundsFile } from '../../shared/qarounds.js'
@@ -23,6 +23,7 @@ interface Schema {
   runPins?: string[]
   designs?: DesignQueue
   checks?: Record<string, string>
+  waiting?: Waiting
   dismissed?: string[]
   history?: Record<string, DayLog> // คิวของแต่ละวันและใบที่ติ๊ก
   extras?: ExtraTask[] // งานอื่น ๆ ที่พิมพ์เอง
@@ -76,7 +77,7 @@ export class QaPlanService {
     const checks = this.store.get('checks') ?? {}
     const missing = this.store.get('snapshot')?.missing?.filter((i) => !checks[`design:${i.key}`])
     if (!missing) return prev
-    const next = planDesigns(prev, missing, this.store.get('dismissed') ?? [], localYMD(new Date()), this.store.get('state')?.featureDays)
+    const next = planDesigns(prev, missing, [...(this.store.get('dismissed') ?? []), ...Object.keys(this.store.get('waiting') ?? {})], localYMD(new Date()), this.store.get('state')?.featureDays)
     if (JSON.stringify(next) !== JSON.stringify(prev)) this.store.set('designs', next)
     return next
   }
@@ -93,6 +94,7 @@ export class QaPlanService {
       roundsFile: this.roundsFile(),
       designs: this.designs(),
       checks: this.store.get('checks') ?? {},
+      waiting: this.store.get('waiting') ?? {},
       reportsError: this.reportsError,
       dismissed: this.store.get('dismissed') ?? [],
       history: this.store.get('history') ?? {},
@@ -123,6 +125,51 @@ export class QaPlanService {
     this.store.set('state', setTick(state, key, done, today))
     this.log(today, (d) => ({ ...d, done: done ? [...new Set([...d.done, key])] : d.done.filter((k) => k !== key) }))
     return this.view()
+  }
+
+  /** "รอ dev": note = null คือเลิกรอ เอากลับเข้าคิว */
+  wait(key: string, note: string | null): QaView {
+    const waiting = { ...this.store.get('waiting') }
+    const state = this.store.get('state') ?? { plan: {}, ticked: {} }
+    const snap = this.store.get('snapshot')
+    if (note === null) {
+      delete waiting[key]
+      if (snap?.ready.some((i) => i.key === key && i.type !== 'Epic')) {
+        state.plan[key] = { day: openDays(localYMD(new Date()), 1, state.featureDays)[0], moved: 0 }
+      }
+    } else {
+      const issue =
+        [...(snap?.ready ?? []), ...(snap?.mine ?? []), ...(snap?.missing ?? [])].find((i) => i.key === key) ??
+        this.store.get('designs')?.[key]?.issue ??
+        waiting[key]?.issue
+      if (!issue) return this.view()
+      waiting[key] = { issue, note: note.trim(), since: waiting[key]?.since ?? new Date().toISOString() }
+      delete state.plan[key]
+      delete state.ticked[key]
+    }
+    this.store.set('waiting', waiting)
+    this.store.set('state', state)
+    this.broadcast()
+    return this.view()
+  }
+
+  /** ใบที่รอ dev: ดึงสถานะล่าสุด ใบที่ปิดแล้วเอาออก */
+  private async refreshWaiting(jira: { baseUrl: string; email: string }): Promise<void> {
+    const keys = Object.keys(this.store.get('waiting') ?? {})
+    if (!keys.length) return
+    const found = await this.jiraClient.search(`key in (${keys.join(',')})`, jira.baseUrl, jira.email)
+    const waiting = { ...this.store.get('waiting') } // อ่านใหม่หลังดึง จะได้ไม่ทับที่เพิ่งกด
+    for (const issue of found) {
+      if (!waiting[issue.key]) continue
+      if (issue.statusCategory === 'done') delete waiting[issue.key]
+      else waiting[issue.key] = { ...waiting[issue.key], issue }
+    }
+    this.store.set('waiting', waiting)
+  }
+
+  private notWaiting(issues: QaIssue[]): QaIssue[] {
+    const waiting = this.store.get('waiting') ?? {}
+    return issues.filter((i) => !waiting[i.key])
   }
 
   /** ดูย้อนหลัง: ใบที่เราย้ายออกจาก Ready to test ในวันที่เลือก */
@@ -190,13 +237,14 @@ export class QaPlanService {
       const state = this.store.get('state')!
       const result = reconcile(
         state,
-        { ready, entered: new Set(), fresh: new Set(snap.fresh), today },
+        { ready: this.notWaiting(ready), entered: new Set(), fresh: new Set(snap.fresh), today },
         checked,
         this.closedToday(today)
       )
       this.store.set('state', result.state)
       this.store.set('snapshot', { ...snap, ready, closed: result.closed, mine, mineDone })
       this.logDone(today, result.closed)
+      await this.refreshWaiting(jira)
       // ตั๋วของตารางที่เพิ่งสร้าง
       const reports = this.store.get('reports') ?? []
       // และชุดในหัวข้อ "รันเคสจากรายงาน" เพื่อให้สถานะกับผู้รับผิดชอบเป็นปัจจุบัน
@@ -253,7 +301,7 @@ export class QaPlanService {
       const state = this.store.get('state') ?? { plan: {}, ticked: {} }
       this.store.set(
         'state',
-        setFeatureDay(state, day, on, { ready: snap.ready, entered: new Set(), fresh: new Set(snap.fresh), today }, leave)
+        setFeatureDay(state, day, on, { ready: this.notWaiting(snap.ready), entered: new Set(), fresh: new Set(snap.fresh), today }, leave)
       )
     }
     return this.view()
@@ -415,11 +463,12 @@ export class QaPlanService {
         missing: missingDesign(features, designTickets, this.store.get('dismissed') ?? [], this.writtenKeys()),
       }
       const checked = await this.checkStatus(today, jira)
+      await this.refreshWaiting(jira)
       // อ่าน state หลังดึงเสร็จ เพื่อไม่ทับการติ๊กระหว่างรอ
       const prev = this.store.get('state') ?? { plan: {}, ticked: {} }
       const { state, closed } = reconcile(
         prev,
-        { ready, entered: new Set(snapshot.entered), fresh: new Set(snapshot.fresh), today },
+        { ready: this.notWaiting(ready), entered: new Set(snapshot.entered), fresh: new Set(snapshot.fresh), today },
         checked,
         this.closedToday(today)
       )

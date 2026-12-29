@@ -25,6 +25,7 @@
         <p class="text-[11px] text-slate-400">
           {{ i.assignee }} · {{ i.status }}<template v-if="i.dueDate"> · ครบกำหนด {{ i.dueDate }}</template>
         </p>
+        <QaWaitButton v-if="tickable && !locked && !ticked[i.key]" :issue-key="i.key" class="mr-3" />
         <button class="text-[11px] text-indigo-500 hover:underline" @click="toggle(i.key)">
           {{ i.key in details ? 'ซ่อน' : 'AC และคอมเมนต์ล่าสุด' }}
         </button>
@@ -39,6 +40,7 @@ import { reactive } from 'vue'
 import { QA_PROJECTS, projectOf } from '@shared/qaplan'
 import type { PlanItem, QaIssue } from '@shared/qaplan'
 import { PROJECT_COLOR } from './projectColor'
+import QaWaitButton from './QaWaitButton.vue'
 
 const props = defineProps<{
   issues: QaIssue[]
