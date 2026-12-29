@@ -79,10 +79,8 @@
             ต้องทำ{{ startDay === today ? 'วันนี้' : ` ${dayLabel(startDay)}` }} · {{ todayIssues.length }} ใบ
             <span class="text-xs font-normal text-slate-500">ทำแล้ว {{ doneCount }}</span>
           </h2>
-          <div v-for="g in groupByProject(inProj(todayIssues))" :key="g.id" class="space-y-1.5">
-            <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.issues.length }} ใบ</p>
-            <QaTicketList v-bind="shared" :issues="g.issues" tickable @tick="tick" />
-          </div>
+          <p class="text-xs text-slate-400">แบ่งเป็นรอบทดสอบ · เตรียมครั้งเดียวแล้วเทียบทุกใบในรอบ · กดคัดลอก prompt ไปวางใน Claude Code</p>
+          <QaRoundList :rounds="roundsOf(todayIssues)" :shared="shared" :results="view?.roundsFile?.results" tickable @tick="tick" />
           <h3 class="text-sm font-semibold text-slate-700 pt-2">งานนอกคิว (assign ให้คุณ) · {{ inProj(side).length + inProj(sideDone).length }} ใบ</h3>
           <p class="text-xs text-slate-400">เปิดหรืออัปเดตใน 14 วัน · task ใหม่เข้ามาเมื่อกดอัปเดต · ใบเก่ากว่านี้ดูที่ "แสดง: ตั๋วของฉัน"</p>
           <QaTicketList v-bind="shared" :issues="inProj(side)" />
@@ -145,10 +143,7 @@
         </div>
         <QaExtraList :tasks="extraTasks" :day="selected" placeholder="จดงานล่วงหน้าของวันนี้" @action="extraAction" />
         <p v-if="!dayIssues.length" class="text-xs text-slate-400">{{ selected in featureDays ? `${offLabel(selected)} · ไม่มีคิวตั๋ว` : 'ยังไม่มีคิวของวันนี้ (แผนล่วงหน้า 5 วันทำงาน)' }}</p>
-        <div v-for="g in groupByProject(inProj(dayIssues))" :key="g.id" class="space-y-1.5">
-          <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.issues.length }} ใบ</p>
-          <QaTicketList v-bind="shared" :issues="g.issues" />
-        </div>
+        <QaRoundList v-if="dayIssues.length" :rounds="roundsOf(dayIssues)" :shared="shared" :results="view?.roundsFile?.results" />
       </template>
 
       <template v-else-if="mode === 'cases'">
@@ -193,17 +188,8 @@
           <input v-model="search" type="search" placeholder="ค้นเลขตั๋ว / คำ" class="text-xs border border-slate-200 rounded-md px-2.5 py-1.5 bg-white" />
           <label class="text-xs text-slate-500 flex items-center gap-1.5"><input v-model="showOld" type="checkbox" /> รวมใบที่นิ่งเกิน 30 วัน</label>
         </div>
-        <p class="text-xs text-slate-400">หนึ่งรอบ = ตั๋วใน Epic หรือใบแม่เดียวกัน สูงสุด 8 ใบ · รอบบนสุดด่วนสุด</p>
-        <p v-if="!rounds.length" class="text-xs text-slate-400">ไม่มีรายการ</p>
-        <section v-for="r in rounds" :key="r.id" class="space-y-1.5">
-          <div class="flex flex-wrap items-center gap-2">
-            <span class="font-mono text-xs text-indigo-600 bg-indigo-50 rounded px-1.5">{{ r.id }}</span>
-            <h2 class="text-sm font-semibold text-slate-700">{{ r.title }}</h2>
-            <span class="text-xs text-slate-400">{{ r.issues.length }} ใบ</span>
-            <button class="text-xs font-semibold rounded-md bg-indigo-600 text-white px-2.5 py-1" @click="copyPrompt(r)">คัดลอก prompt รอบนี้</button>
-          </div>
-          <QaTicketList v-bind="shared" :issues="r.issues" show-day />
-        </section>
+        <p class="text-xs text-slate-400">รอบบนสุดด่วนสุด · รอบที่ไม่มีขั้นตอนเขียนไว้ จัดตาม Epic / ใบแม่ สูงสุด 8 ใบ</p>
+        <QaRoundList :rounds="rounds" :shared="shared" :results="view?.roundsFile?.results" show-day />
       </template>
 
       <template v-else>
@@ -219,14 +205,14 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import QaTicketList from '@renderer/components/shared/QaTicketList.vue'
 import QaReportList from '@renderer/components/shared/QaReportList.vue'
 import QaExtraList from '@renderer/components/shared/QaExtraList.vue'
+import QaRoundList from '@renderer/components/shared/QaRoundList.vue'
+import { buildRounds } from '@shared/qarounds'
 import { designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
 import { QA_PROJECTS, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
 import type { CaseReport } from '@shared/qacases'
 import type { ExtraAction, QaIssue, QaPast, QaView } from '@shared/qaplan'
-
-interface Round { id: string; title: string; issues: QaIssue[] }
 
 // เอกสารรอบทดสอบที่ทำไว้เป็น artifact (เปิดในเบราว์เซอร์)
 const roundDocs: Record<string, string> = {
@@ -362,29 +348,20 @@ async function dismiss(key: string) {
 
 const matches = (i: QaIssue) => !search.value || `${i.key} ${i.summary}`.toLowerCase().includes(search.value.toLowerCase())
 const projectKey = computed(() => (mode.value === 'all' ? proj.value : ''))
-const rounds = computed<Round[]>(() => {
-  const shown = (snap.value?.ready ?? []).filter(
-    (i) => projectOf(i.key) === projectKey.value && i.type !== 'Epic' && matches(i) &&
-      (showOld.value || search.value !== '' || ageDays(i, today.value) <= 30)
+const openKeys = computed(() => new Set((snap.value?.ready ?? []).map((i) => i.key)))
+const toRounds = (issues: QaIssue[]) => buildRounds(issues, view.value?.roundsFile ?? null, openKeys.value)
+// รอบของรายการตามวัน: เรียงตามโปรเจกต์เหมือนเดิม แล้วตามลำดับคิว
+const roundsOf = (issues: QaIssue[]) => toRounds(groupByProject(inProj(issues)).flatMap((g) => g.issues))
+const rounds = computed(() =>
+  toRounds(
+    ranked(
+      (snap.value?.ready ?? []).filter(
+        (i) => projectOf(i.key) === projectKey.value && i.type !== 'Epic' && matches(i) &&
+          (showOld.value || search.value !== '' || ageDays(i, today.value) <= 30)
+      )
+    )
   )
-  const groups = new Map<string, QaIssue[]>()
-  for (const i of ranked(shown)) {
-    const id = i.parentKey ?? ''
-    groups.set(id, [...(groups.get(id) ?? []), i])
-  }
-  const out: Round[] = []
-  for (const list of groups.values()) {
-    for (let n = 0; n < list.length; n += 8) {
-      const title = list[0].parentSummary ? `${list[0].parentKey} · ${list[0].parentSummary}` : 'ไม่มี Epic / ใบแม่'
-      out.push({
-        id: `R${String(out.length + 1).padStart(2, '0')}`,
-        title: list.length > 8 ? `${title} (ชุด ${n / 8 + 1})` : title,
-        issues: list.slice(n, n + 8),
-      })
-    }
-  }
-  return out
-})
+)
 
 const listIssues = computed(() =>
   mode.value === 'mine' ? snap.value?.mine ?? [] : mode.value === 'new' ? snap.value?.created ?? [] : snap.value?.waiting ?? []
@@ -489,31 +466,6 @@ async function syncStatus() {
 async function tick(key: string, done: boolean) {
   view.value = await window.qaApi.tickQaPlan(key, done)
 }
-async function copyPrompt(r: Round) {
-  const k = projectKey.value
-  const dir = k === 'SRS' ? 'seminar-registration-system' : QA_PROJECTS[k]
-  const text = [
-    `ช่วยทดสอบรอบ ${r.id} ของ ${QA_PROJECTS[k]} — ${r.title} (ตั๋ว Ready to test ${r.issues.length} ใบ) บน UAT`,
-    `โปรเจกต์: ~/Documents/rf/${dir}/`,
-    '',
-    'กติกา:',
-    '- ทำตามกฎ QA ใน CLAUDE.md ของเครื่องและของโปรเจกต์ · ห้ามแก้โค้ด dev',
-    '- เปิดอ่านตั๋วจริงใน Jira ทุกใบก่อน (AC และคอมเมนต์ล่าสุด)',
-    '- เคสมาจาก case doc ของโปรเจกต์ ถ้ายังไม่มีให้เพิ่มก่อนแล้วค่อยรัน',
-    '- PASS เมื่อผ่านครบทุกข้อ · ทดสอบไม่ได้ให้ BLOCKED พร้อมเหตุผล',
-    '- เจอบั๊กต้องทำซ้ำและเก็บหลักฐานก่อนสรุป · ค้นตั๋วซ้ำก่อนเสนอเปิดใหม่',
-    '- เบราว์เซอร์ A = แอดมิน · เบราว์เซอร์ B = ลูกค้า · สคริปต์ห้ามเปิดไลฟ์จริง',
-    '- ยังไม่ต้องคอมเมนต์หรือเปลี่ยนสถานะใน Jira จนกว่าฉันจะสั่ง',
-    '',
-    'ตั๋ว:',
-    ...r.issues.map((i, n) => `${n + 1}. ${i.key} — ${i.summary}\n   ${view.value?.baseUrl}/browse/${i.key}`),
-    '',
-    'รายงานเป็นตาราง: ตั๋ว · Expected ข้อที่ · ผล · Actual · หลักฐาน',
-  ].join('\n')
-  await navigator.clipboard.writeText(text)
-  toast.show(`คัดลอก prompt ${r.id} แล้ว`, 'success', 2500)
-}
-
 let stop: (() => void) | null = null
 let clock: ReturnType<typeof setInterval> | undefined
 onMounted(() => {

@@ -425,6 +425,7 @@ export interface QaView {
   dismissed?: string[]
   history?: Record<string, DayLog>
   extras?: ExtraTask[]
+  roundsFile?: import('./qarounds.js').RoundsFile | null
 }
 
 export interface DayLog {

@@ -10,6 +10,7 @@ import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, next
 import type { DayLog, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
 import { REPORTS_SITE, countCases, isTableTicket, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
+import type { RoundsFile } from '../../shared/qarounds.js'
 
 const REFRESH_AT = { hour: 8, minute: 30 }
 const CHECK_EVERY_MS = 5 * 60_000
@@ -55,6 +56,18 @@ export class QaPlanService {
     return now >= due && last < due
   }
 
+  // รอบทดสอบที่เขียนมือ (ถ้ามี) อยู่นอก repo เพราะมีชื่อบัญชีทดสอบ
+  private roundsFile(): RoundsFile | null {
+    const file = join(app.getPath('userData'), 'rounds.json')
+    if (!existsSync(file)) return null
+    try {
+      const data = JSON.parse(readFileSync(file, 'utf8')) as RoundsFile
+      return Array.isArray(data.rounds) && data.rounds.every((r) => Array.isArray(r.keys)) ? data : null
+    } catch {
+      return null
+    }
+  }
+
   view(): QaView {
     return {
       state: this.store.get('state') ?? { plan: {}, ticked: {} },
@@ -64,6 +77,7 @@ export class QaPlanService {
       refreshing: this.running !== null,
       reports: this.store.get('reports') ?? [],
       runPins: this.store.get('runPins') ?? [],
+      roundsFile: this.roundsFile(),
       reportsError: this.reportsError,
       dismissed: this.store.get('dismissed') ?? [],
       history: this.store.get('history') ?? {},
