@@ -6,7 +6,7 @@ import { join } from 'path'
 import type { ConfigStore } from './ConfigStore.js'
 import type { JiraClient } from './JiraClient.js'
 import { IpcChannel } from '../../shared/types/ipc.js'
-import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick, planDesigns } from '../../shared/qaplan.js'
+import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick, followedOn, setFollow, waitFinished, planDesigns } from '../../shared/qaplan.js'
 import type { DayLog, Waiting, DesignQueue, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
 import { REPORTS_SITE, countCases, isTableTicket, isOthersReport, otherQaKeys, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
@@ -129,8 +129,8 @@ export class QaPlanService {
     return this.view()
   }
 
-  /** "รอ dev": note = null คือเลิกรอ เอากลับเข้าคิว */
-  wait(key: string, note: string | null): QaView {
+  /** "รอทีม": note = null คือเลิกรอ เอากลับเข้าคิว */
+  wait(key: string, note: string | null, team = 'Dev'): QaView {
     const waiting = { ...this.store.get('waiting') }
     const state = this.store.get('state') ?? { plan: {}, ticked: {} }
     const snap = this.store.get('snapshot')
@@ -145,7 +145,9 @@ export class QaPlanService {
         this.store.get('designs')?.[key]?.issue ??
         waiting[key]?.issue
       if (!issue) return this.view()
-      waiting[key] = { issue, note: note.trim(), since: waiting[key]?.since ?? new Date().toISOString() }
+      const item = { ...waiting[key], issue, note: note.trim(), team, since: waiting[key]?.since ?? new Date().toISOString() }
+      // กดรอ = ตามของวันนี้แล้ว
+      waiting[key] = setFollow({ ...item, follows: waiting[key]?.follows ?? [] }, localYMD(new Date()), true, note)
       delete state.plan[key]
       delete state.ticked[key]
     }
@@ -155,7 +157,17 @@ export class QaPlanService {
     return this.view()
   }
 
-  /** ใบที่รอ dev: ดึงสถานะล่าสุด ใบที่ปิดแล้วเอาออก */
+  follow(key: string, on: boolean, note?: string): QaView {
+    const waiting = { ...this.store.get('waiting') }
+    if (waiting[key]) {
+      waiting[key] = setFollow(waiting[key], localYMD(new Date()), on, note)
+      this.store.set('waiting', waiting)
+      this.broadcast()
+    }
+    return this.view()
+  }
+
+  /** ใบที่รอทีม: ดึงสถานะล่าสุด ใบที่จบแล้ว (Done / To Do) เอาออก */
   private async refreshWaiting(jira: { baseUrl: string; email: string }): Promise<void> {
     const keys = Object.keys(this.store.get('waiting') ?? {})
     if (!keys.length) return
@@ -163,7 +175,7 @@ export class QaPlanService {
     const waiting = { ...this.store.get('waiting') } // อ่านใหม่หลังดึง จะได้ไม่ทับที่เพิ่งกด
     for (const issue of found) {
       if (!waiting[issue.key]) continue
-      if (issue.statusCategory === 'done') delete waiting[issue.key]
+      if (waitFinished(waiting[issue.key].issue, issue)) delete waiting[issue.key]
       else waiting[issue.key] = { ...waiting[issue.key], issue }
     }
     this.store.set('waiting', waiting)
@@ -507,7 +519,9 @@ export class QaPlanService {
     if (state.leaveDays?.includes(today)) return // ลางาน ไม่ต้องเตือน
     const day = openDays(today, 1, state.featureDays)[0]
     const n = Object.values(state.plan).filter((v) => v.day === day).length
-    const body = state.featureDays?.[today] ? 'วันนี้เทสฟีเจอร์ทั้งวัน' : `อัปเดตแผนแล้ว คิว ${n} ใบ`
+    const chase = Object.values(this.store.get('waiting') ?? {}).filter((w) => !followedOn(w, today)).length
+    const body =
+      (state.featureDays?.[today] ? 'วันนี้เทสฟีเจอร์ทั้งวัน' : `อัปเดตแผนแล้ว คิว ${n} ใบ`) + (chase ? ` · ต้องตาม ${chase} ใบ` : '')
     new Notification({ title: 'QA วันนี้', body }).show()
   }
 

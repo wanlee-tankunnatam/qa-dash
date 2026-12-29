@@ -37,8 +37,11 @@ export function registerHandlers(
   ipcMain.handle(IpcChannel.QA_PLAN_TICK as string, (_, key: string, done: boolean) =>
     qaPlanService.tick(key, done)
   )
-  ipcMain.handle(IpcChannel.QA_PLAN_WAITING as string, (_, key: string, note: string | null) =>
-    qaPlanService.wait(key, note)
+  ipcMain.handle(IpcChannel.QA_PLAN_WAITING as string, (_, key: string, note: string | null, team?: string) =>
+    qaPlanService.wait(key, note, team)
+  )
+  ipcMain.handle(IpcChannel.QA_PLAN_FOLLOW as string, (_, key: string, on: boolean, note?: string) =>
+    qaPlanService.follow(key, on, note)
   )
   ipcMain.handle(IpcChannel.QA_PLAN_FEATURE_DAY as string, (_, day: string, on: boolean, leave?: boolean) =>
     qaPlanService.featureDay(day, on, leave)

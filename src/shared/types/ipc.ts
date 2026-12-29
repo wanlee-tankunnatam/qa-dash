@@ -61,6 +61,7 @@ export const enum IpcChannel {
   QA_PLAN_REFRESH = 'qaplan:refresh',
   QA_PLAN_TICK = 'qaplan:tick',
   QA_PLAN_WAITING = 'qaplan:waiting',
+  QA_PLAN_FOLLOW = 'qaplan:follow',
   QA_PLAN_DETAIL = 'qaplan:detail',
   QA_PLAN_DISMISS = 'qaplan:dismiss',
   QA_PLAN_PAST = 'qaplan:past',

@@ -79,6 +79,13 @@
             ต้องทำ{{ startDay === today ? 'วันนี้' : ` ${dayLabel(startDay)}` }} · {{ todayIssues.length }} ใบ
             <span class="text-xs font-normal text-slate-500">ทำแล้ว {{ doneCount }}</span>
           </h2>
+          <template v-if="waitGroups.length">
+            <h3 class="text-sm font-semibold text-amber-800 pt-2">ติดตามงานที่รอทีม · {{ waitGroups.reduce((n, g) => n + g.items.length, 0) }} ใบ · ต้องตามวันนี้ {{ toChase }}</h3>
+            <div v-for="g in waitGroups" :key="g.id" class="space-y-1.5">
+              <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.items.length }} ใบ</p>
+              <QaWaitList :items="g.items" :base-url="shared.baseUrl" :today="today" />
+            </div>
+          </template>
           <p class="text-xs text-slate-400">แบ่งเป็นรอบทดสอบ · เตรียมครั้งเดียวแล้วเทียบทุกใบในรอบ · กดคัดลอก prompt ไปวางใน Claude Code</p>
           <QaRoundList :rounds="roundsOf(todayIssues)" :shared="shared" :results="view?.roundsFile?.results" tickable @tick="tick" />
           <h3 class="text-sm font-semibold text-slate-700 pt-2">งานนอกคิว (assign ให้คุณ) · {{ inProj(side).length + inProj(sideDone).length }} ใบ</h3>
@@ -89,13 +96,6 @@
             <QaTicketList v-if="g.open.length" v-bind="shared" :issues="g.open" :ticked="sideChecks.checked" tickable @tick="tick" />
             <QaTicketList v-if="g.done.length" v-bind="shared" :issues="g.done" :ticked="doneMap" tickable locked />
           </div>
-          <template v-if="waitGroups.length">
-            <h3 class="text-sm font-semibold text-amber-800 pt-2">รอ dev · {{ waitGroups.reduce((n, g) => n + g.items.length, 0) }} ใบ</h3>
-            <div v-for="g in waitGroups" :key="g.id" class="space-y-1.5">
-              <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.items.length }} ใบ</p>
-              <QaWaitList :items="g.items" :base-url="shared.baseUrl" :today="today" />
-            </div>
-          </template>
           <template v-if="noTicketTables.length">
             <h3 class="text-sm font-semibold text-rose-700 pt-2">ตาราง test case ที่ยังไม่มีตั๋ว · {{ noTicketTables.length }}</h3>
             <p class="text-xs text-slate-400">อัปเดตใน 14 วัน และไม่พบตั๋ว [QA] ที่แนบลิงก์ตารางนี้</p>
@@ -230,7 +230,7 @@ import { buildRounds } from '@shared/qarounds'
 import { isOthersReport, designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
-import { DESIGN_PER_WEEK, applyChecks, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
+import { DESIGN_PER_WEEK, followedOn, applyChecks, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
 import type { CaseReport } from '@shared/qacases'
 import type { ExtraAction, QaIssue, QaPast, QaView } from '@shared/qaplan'
 
@@ -350,10 +350,12 @@ const waitGroups = computed(() =>
       name,
       items: Object.values(view.value?.waiting ?? {})
         .filter((w) => projectOf(w.issue.key) === id && (!proj.value || proj.value === id))
-        .sort((a, b) => a.since.localeCompare(b.since)),
+        // ยังไม่ได้ตามวันนี้ขึ้นก่อน แล้วใบที่รอนานสุด
+        .sort((a, b) => Number(!!followedOn(a, today.value)) - Number(!!followedOn(b, today.value)) || a.since.localeCompare(b.since)),
     }))
     .filter((g) => g.items.length)
 )
+const toChase = computed(() => waitGroups.value.flatMap((g) => g.items).filter((w) => !followedOn(w, today.value)).length)
 // ติ๊กเองของงานนอกคิวและตั๋วออกแบบเคส
 const sideChecks = computed(() => applyChecks(snap.value?.mine ?? [], view.value?.checks ?? {}, today.value))
 const side = computed(() => sideTasks(sideChecks.value.issues.filter(notWaiting), new Set(todayIssues.value.map((i) => i.key)), today.value))

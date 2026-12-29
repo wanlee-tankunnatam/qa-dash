@@ -187,8 +187,11 @@ const qaApi = {
   tickQaPlan: (key: string, done: boolean): Promise<QaView> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_TICK as string, key, done),
 
-  setQaWaiting: (key: string, note: string | null): Promise<QaView> =>
-    ipcRenderer.invoke(IpcChannel.QA_PLAN_WAITING as string, key, note),
+  setQaWaiting: (key: string, note: string | null, team?: string): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_WAITING as string, key, note, team),
+
+  followQaWaiting: (key: string, on: boolean, note?: string): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_FOLLOW as string, key, on, note),
 
   setQaFeatureDay: (day: string, on: boolean, leave = false): Promise<QaView> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_FEATURE_DAY as string, day, on, leave),

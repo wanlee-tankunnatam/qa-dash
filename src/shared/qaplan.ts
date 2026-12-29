@@ -528,14 +528,34 @@ export function applyChecks(issues: QaIssue[], checks: Checks, today: string): {
   return { issues: visible, checked }
 }
 
-/** ตามแล้ว ยังรอ dev: บันทึกในแอปเท่านั้น ใบพวกนี้ไม่เข้าคิว */
+/** ตามแล้ว ยังรอทีม (Dev, BA, ...): บันทึกในแอปเท่านั้น ใบพวกนี้ไม่เข้าคิว ต้องตามทุกวันจนจบ */
 export interface WaitingItem {
   issue: QaIssue
   note: string
   since: string // ISO เวลาที่กด
+  team?: string
+  follows?: { day: string; note: string }[] // วันที่ตามแล้ว เก่าไปใหม่
 }
 export type Waiting = Record<string, WaitingItem>
 
 export const waitingDays = (since: string, today: string): number =>
   Math.max(0, Math.round((parseYMD(today).getTime() - parseYMD(localYMD(new Date(since))).getTime()) / 864e5))
+
+export const WAIT_TEAMS = ['Dev', 'BA', 'PM', 'อื่น ๆ']
+
+/** ประวัติการตาม: รายการเก่าที่ยังไม่มีประวัติ นับวันที่กดรอเป็นการตามครั้งแรก */
+export const followsOf = (w: WaitingItem): { day: string; note: string }[] =>
+  w.follows ?? [{ day: localYMD(new Date(w.since)), note: '' }]
+
+export const followedOn = (w: WaitingItem, day: string) => followsOf(w).find((f) => f.day === day)
+
+/** จดว่าตามแล้ว (หรือยกเลิก) ของวันนั้น */
+export function setFollow(w: WaitingItem, day: string, on: boolean, note = ''): WaitingItem {
+  const rest = followsOf(w).filter((f) => f.day !== day)
+  return { ...w, follows: on ? [...rest, { day, note: note.trim() }].slice(-30) : rest }
+}
+
+/** จบการรอ: ปิดแล้ว หรือสถานะเพิ่งถูกเปลี่ยนเป็น Done / To Do (ใบที่เป็น To Do อยู่แล้วตอนกด ยังรอต่อ) */
+export const waitFinished = (before: QaIssue, now: QaIssue): boolean =>
+  now.statusCategory === 'done' || (isTested(now) && now.status.toLowerCase() !== before.status.toLowerCase())
 
