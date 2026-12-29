@@ -1,7 +1,7 @@
 <template>
   <p v-if="!items.length" class="text-xs text-slate-400">วันนี้ไม่มีฟีเจอร์ในแผน</p>
   <ul v-else class="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
-    <li v-for="d in items" :key="d.issue.key" class="flex flex-wrap items-center gap-2 px-3 py-2">
+    <li v-for="d in items" :key="d.issue.key" class="flex flex-wrap items-center gap-2 px-3 py-2 has-[[data-followed]]:bg-emerald-50/60">
       <input
         type="checkbox"
         class="w-4 h-4 accent-emerald-600"
@@ -20,7 +20,7 @@
           {{ copying === d.issue.key ? 'กำลังดึงตั๋ว…' : 'คัดลอก prompt ออกแบบเคส' }}
         </button>
         <button class="text-xs rounded-md border border-slate-200 px-2.5 py-1 text-slate-600" @click="copyTitle(d.issue)">คัดลอกชื่อตั๋ว</button>
-        <QaWaitButton :issue-key="d.issue.key" />
+        <QaFollow :issue-key="d.issue.key" />
         <button class="text-xs text-slate-400 hover:text-slate-600" @click="emit('dismiss', d.issue.key)">ไม่ต้องมี</button>
       </template>
     </li>
@@ -30,7 +30,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { PROJECT_COLOR } from './projectColor'
-import QaWaitButton from './QaWaitButton.vue'
+import QaFollow from './QaFollow.vue'
 import { useToastStore } from '@renderer/stores/toast'
 import { QA_PROJECTS, projectOf } from '@shared/qaplan'
 import { designTitle } from '@shared/qacases'

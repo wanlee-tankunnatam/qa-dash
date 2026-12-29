@@ -80,10 +80,10 @@
             <span class="text-xs font-normal text-slate-500">ทำแล้ว {{ doneCount }}</span>
           </h2>
           <template v-if="waitGroups.length">
-            <h3 class="text-sm font-semibold text-amber-800 pt-2">ติดตามงานที่รอทีม · {{ waitGroups.reduce((n, g) => n + g.items.length, 0) }} ใบ · ต้องตามวันนี้ {{ toChase }}</h3>
+            <h3 class="text-sm font-semibold text-amber-800 pt-2">รอทีม (ไม่อยู่ในรายการด้านล่าง) · {{ waitGroups.reduce((n, g) => n + g.items.length, 0) }} ใบ</h3>
             <div v-for="g in waitGroups" :key="g.id" class="space-y-1.5">
               <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.items.length }} ใบ</p>
-              <QaWaitList :items="g.items" :base-url="shared.baseUrl" :today="today" />
+              <QaWaitList :items="g.items" :base-url="shared.baseUrl" />
             </div>
           </template>
           <p class="text-xs text-slate-400">แบ่งเป็นรอบทดสอบ · เตรียมครั้งเดียวแล้วเทียบทุกใบในรอบ · กดคัดลอก prompt ไปวางใน Claude Code</p>
@@ -219,18 +219,19 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, provide, ref } from 'vue'
 import QaTicketList from '@renderer/components/shared/QaTicketList.vue'
 import QaReportList from '@renderer/components/shared/QaReportList.vue'
 import QaExtraList from '@renderer/components/shared/QaExtraList.vue'
 import QaRoundList from '@renderer/components/shared/QaRoundList.vue'
 import QaDesignList from '@renderer/components/shared/QaDesignList.vue'
 import QaWaitList from '@renderer/components/shared/QaWaitList.vue'
+import { FOLLOW } from '@renderer/components/shared/follow'
 import { buildRounds } from '@shared/qarounds'
 import { isOthersReport, designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
-import { DESIGN_PER_WEEK, followedOn, applyChecks, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
+import { DESIGN_PER_WEEK, applyChecks, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
 import type { CaseReport } from '@shared/qacases'
 import type { ExtraAction, QaIssue, QaPast, QaView } from '@shared/qaplan'
 
@@ -310,7 +311,7 @@ function pickFeatureDay(e: Event) {
   if (input.value) setFeatureDay(input.value, true)
   input.value = ''
 }
-const todayIssues = computed(() => issuesOn(startDay.value).filter(notWaiting))
+const todayIssues = computed(() => issuesOn(startDay.value).filter(mineOnly))
 const doneCount = computed(() => todayIssues.value.filter((i) => ticked.value[i.key]).length)
 const groupByProject = (issues: QaIssue[]) =>
   Object.entries(QA_PROJECTS)
@@ -338,29 +339,32 @@ const schedule = computed(() => {
   ]
 })
 
-// ใบที่ตามแล้วแต่ยังรอ dev ไม่อยู่ในรายการอื่น
-// และงานที่ตั๋ว QA เป็นของคนอื่น
+// ใบที่ตามแล้วรอทีมอยู่ที่เดิมพร้อมป้าย
+provide(FOLLOW, computed(() => ({ waiting: view.value?.waiting ?? {}, today: today.value })))
+// งานที่ตั๋ว QA เป็นของคนอื่นไม่แสดง
 const others = computed(() => new Set(view.value?.others))
 const me = computed(() => snap.value?.mine[0]?.assignee)
-const notWaiting = (i: { key: string }) => !view.value?.waiting?.[i.key] && !others.value.has(i.key)
+const mineOnly = (i: { key: string }) => !others.value.has(i.key)
+// ใบที่รอทีมแต่ไม่โผล่ในรายการของวันนี้ (เช่น เปลี่ยนเป็น BLOCKED) ยังต้องเห็นเพื่อตามต่อ
+const shownKeys = computed(
+  () => new Set([...todayIssues.value, ...side.value, ...sideDone.value, ...designs.value].map((i) => i.key).concat(designsOn(startDay.value).map((d) => d.key)))
+)
 const waitGroups = computed(() =>
   Object.entries(QA_PROJECTS)
     .map(([id, name]) => ({
       id,
       name,
       items: Object.values(view.value?.waiting ?? {})
-        .filter((w) => projectOf(w.issue.key) === id && (!proj.value || proj.value === id))
-        // ยังไม่ได้ตามวันนี้ขึ้นก่อน แล้วใบที่รอนานสุด
-        .sort((a, b) => Number(!!followedOn(a, today.value)) - Number(!!followedOn(b, today.value)) || a.since.localeCompare(b.since)),
+        .filter((w) => projectOf(w.issue.key) === id && (!proj.value || proj.value === id) && !shownKeys.value.has(w.issue.key))
+        .sort((a, b) => a.since.localeCompare(b.since)),
     }))
     .filter((g) => g.items.length)
 )
-const toChase = computed(() => waitGroups.value.flatMap((g) => g.items).filter((w) => !followedOn(w, today.value)).length)
 // ติ๊กเองของงานนอกคิวและตั๋วออกแบบเคส
 const sideChecks = computed(() => applyChecks(snap.value?.mine ?? [], view.value?.checks ?? {}, today.value))
-const side = computed(() => sideTasks(sideChecks.value.issues.filter(notWaiting), new Set(todayIssues.value.map((i) => i.key)), today.value))
+const side = computed(() => sideTasks(sideChecks.value.issues.filter(mineOnly), new Set(todayIssues.value.map((i) => i.key)), today.value))
 const sideDone = computed(() =>
-  updatedToday.value ? (snap.value?.mineDone ?? []).filter((i) => notWaiting(i) && !isDesignTicket(i) && !todayIssues.value.some((t) => t.key === i.key)) : []
+  updatedToday.value ? (snap.value?.mineDone ?? []).filter((i) => mineOnly(i) && !isDesignTicket(i) && !todayIssues.value.some((t) => t.key === i.key)) : []
 )
 // งานนอกคิวแยกตามโปรเจกต์: ใบที่ยังค้างก่อน แล้วใบที่ปิดแล้ววันนี้
 const sideGroups = computed(() =>
@@ -379,7 +383,7 @@ async function copyTableTitle(r: CaseReport) {
   await navigator.clipboard.writeText(tableTicketTitle(r))
   toast.show('คัดลอกชื่อตั๋วแล้ว', 'success', 2000)
 }
-const designs = computed(() => applyChecks(designQueue(snap.value?.mine ?? []), view.value?.checks ?? {}, today.value).issues.filter(notWaiting))
+const designs = computed(() => applyChecks(designQueue(snap.value?.mine ?? []), view.value?.checks ?? {}, today.value).issues.filter(mineOnly))
 const missing = computed(() => (snap.value?.missing ?? []).filter((i) => isReady(i) && !others.value.has(i.key)))
 const openReports = computed(() => (view.value?.reports ?? []).filter((r) => (r.untested || r.fail || r.blocked) && !isOthersReport(r, me.value)))
 const reportDone = (r: CaseReport) => {
@@ -405,7 +409,7 @@ const projectKey = computed(() => (mode.value === 'all' ? proj.value : ''))
 const designItems = computed(() => Object.values(view.value?.designs ?? {}))
 const designsOn = (day: string) => inProj(designItems.value.filter((d) => d.day === day).map((d) => ({ ...d, key: d.issue.key })))
 const weekDesigns = computed(() => designItems.value.filter((d) => weekOf(d.first) === weekOf(startDay.value)))
-const openKeys = computed(() => new Set((snap.value?.ready ?? []).filter(notWaiting).map((i) => i.key)))
+const openKeys = computed(() => new Set((snap.value?.ready ?? []).filter(mineOnly).map((i) => i.key)))
 const toRounds = (issues: QaIssue[]) => buildRounds(issues, view.value?.roundsFile ?? null, openKeys.value)
 // รอบของรายการตามวัน: เรียงตามโปรเจกต์เหมือนเดิม แล้วตามลำดับคิว
 const roundsOf = (issues: QaIssue[]) => toRounds(groupByProject(inProj(issues)).flatMap((g) => g.issues))
@@ -413,7 +417,7 @@ const rounds = computed(() =>
   toRounds(
     ranked(
       (snap.value?.ready ?? []).filter(
-        (i) => projectOf(i.key) === projectKey.value && i.type !== 'Epic' && notWaiting(i) && matches(i) &&
+        (i) => projectOf(i.key) === projectKey.value && i.type !== 'Epic' && mineOnly(i) && matches(i) &&
           (showOld.value || search.value !== '' || ageDays(i, today.value) <= 30)
       )
     )

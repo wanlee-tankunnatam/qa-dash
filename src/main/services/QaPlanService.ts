@@ -78,7 +78,7 @@ export class QaPlanService {
     const checks = this.store.get('checks') ?? {}
     const missing = this.store.get('snapshot')?.missing?.filter((i) => !checks[`design:${i.key}`])
     if (!missing) return prev
-    const next = planDesigns(prev, missing, [...(this.store.get('dismissed') ?? []), ...Object.keys(this.store.get('waiting') ?? {}), ...(this.store.get('others') ?? [])], localYMD(new Date()), this.store.get('state')?.featureDays)
+    const next = planDesigns(prev, missing, [...(this.store.get('dismissed') ?? []), ...(this.store.get('others') ?? [])], localYMD(new Date()), this.store.get('state')?.featureDays)
     if (JSON.stringify(next) !== JSON.stringify(prev)) this.store.set('designs', next)
     return next
   }
@@ -114,6 +114,13 @@ export class QaPlanService {
   }
 
   tick(key: string, done: boolean): QaView {
+    // ทำเสร็จแล้วก็ไม่ต้องตามต่อ
+    const waitKey = key.replace(/^design:/, '')
+    if (done && this.store.get('waiting')?.[waitKey]) {
+      const waiting = { ...this.store.get('waiting') }
+      delete waiting[waitKey]
+      this.store.set('waiting', waiting)
+    }
     // รายการนอกคิวเทส (งานนอกคิว, ออกแบบ test case) เก็บแยก การจัดแผนใหม่จะได้ไม่ลบทิ้ง
     if (!this.store.get('snapshot')?.ready.some((i) => i.key === key)) {
       const checks = { ...this.store.get('checks') }
@@ -129,16 +136,12 @@ export class QaPlanService {
     return this.view()
   }
 
-  /** "รอทีม": note = null คือเลิกรอ เอากลับเข้าคิว */
+  /** "รอทีม": ใบอยู่ในคิวเหมือนเดิม จดแค่ว่าตามแล้ว · note = null คือเลิกรอ */
   wait(key: string, note: string | null, team = 'Dev'): QaView {
     const waiting = { ...this.store.get('waiting') }
-    const state = this.store.get('state') ?? { plan: {}, ticked: {} }
     const snap = this.store.get('snapshot')
     if (note === null) {
       delete waiting[key]
-      if (snap?.ready.some((i) => i.key === key && i.type !== 'Epic')) {
-        state.plan[key] = { day: openDays(localYMD(new Date()), 1, state.featureDays)[0], moved: 0 }
-      }
     } else {
       const issue =
         [...(snap?.ready ?? []), ...(snap?.mine ?? []), ...(snap?.missing ?? [])].find((i) => i.key === key) ??
@@ -148,11 +151,8 @@ export class QaPlanService {
       const item = { ...waiting[key], issue, note: note.trim(), team, since: waiting[key]?.since ?? new Date().toISOString() }
       // กดรอ = ตามของวันนี้แล้ว
       waiting[key] = setFollow({ ...item, follows: waiting[key]?.follows ?? [] }, localYMD(new Date()), true, note)
-      delete state.plan[key]
-      delete state.ticked[key]
     }
     this.store.set('waiting', waiting)
-    this.store.set('state', state)
     this.broadcast()
     return this.view()
   }
@@ -181,10 +181,9 @@ export class QaPlanService {
     this.store.set('waiting', waiting)
   }
 
-  private notWaiting(issues: QaIssue[]): QaIssue[] {
-    const waiting = this.store.get('waiting') ?? {}
+  private mineOnly(issues: QaIssue[]): QaIssue[] {
     const others = new Set(this.store.get('others'))
-    return issues.filter((i) => !waiting[i.key] && !others.has(i.key))
+    return issues.filter((i) => !others.has(i.key))
   }
 
   private ticked(r: CaseReport, today: string): boolean {
@@ -257,7 +256,7 @@ export class QaPlanService {
       const state = this.store.get('state')!
       const result = reconcile(
         state,
-        { ready: this.notWaiting(ready), entered: new Set(), fresh: new Set(snap.fresh), today },
+        { ready: this.mineOnly(ready), entered: new Set(), fresh: new Set(snap.fresh), today },
         checked,
         this.closedToday(today)
       )
@@ -321,7 +320,7 @@ export class QaPlanService {
       const state = this.store.get('state') ?? { plan: {}, ticked: {} }
       this.store.set(
         'state',
-        setFeatureDay(state, day, on, { ready: this.notWaiting(snap.ready), entered: new Set(), fresh: new Set(snap.fresh), today }, leave)
+        setFeatureDay(state, day, on, { ready: this.mineOnly(snap.ready), entered: new Set(), fresh: new Set(snap.fresh), today }, leave)
       )
     }
     return this.view()
@@ -492,7 +491,7 @@ export class QaPlanService {
       const prev = this.store.get('state') ?? { plan: {}, ticked: {} }
       const { state, closed } = reconcile(
         prev,
-        { ready: this.notWaiting(ready), entered: new Set(snapshot.entered), fresh: new Set(snapshot.fresh), today },
+        { ready: this.mineOnly(ready), entered: new Set(snapshot.entered), fresh: new Set(snapshot.fresh), today },
         checked,
         this.closedToday(today)
       )

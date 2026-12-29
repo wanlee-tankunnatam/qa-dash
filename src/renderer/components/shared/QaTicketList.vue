@@ -1,7 +1,7 @@
 <template>
   <p v-if="!issues.length" class="text-xs text-slate-400 py-2">ไม่มีรายการ</p>
   <ul v-else class="divide-y divide-slate-100 border border-slate-200 rounded-lg bg-white">
-    <li v-for="i in issues" :key="i.key" class="flex items-start gap-3 px-3 py-2.5">
+    <li v-for="i in issues" :key="i.key" class="flex items-start gap-3 px-3 py-2.5 has-[[data-followed]]:bg-emerald-50/60">
       <input
         v-if="tickable"
         type="checkbox"
@@ -25,7 +25,7 @@
         <p class="text-[11px] text-slate-400">
           {{ i.assignee }} · {{ i.status }}<template v-if="i.dueDate"> · ครบกำหนด {{ i.dueDate }}</template>
         </p>
-        <QaWaitButton v-if="tickable && !locked && !ticked[i.key]" :issue-key="i.key" class="mr-3" />
+        <QaFollow v-if="tickable && !locked && !ticked[i.key]" :issue-key="i.key" class="mr-3" />
         <button class="text-[11px] text-indigo-500 hover:underline" @click="toggle(i.key)">
           {{ i.key in details ? 'ซ่อน' : 'AC และคอมเมนต์ล่าสุด' }}
         </button>
@@ -40,7 +40,7 @@ import { reactive } from 'vue'
 import { QA_PROJECTS, projectOf } from '@shared/qaplan'
 import type { PlanItem, QaIssue } from '@shared/qaplan'
 import { PROJECT_COLOR } from './projectColor'
-import QaWaitButton from './QaWaitButton.vue'
+import QaFollow from './QaFollow.vue'
 
 const props = defineProps<{
   issues: QaIssue[]
