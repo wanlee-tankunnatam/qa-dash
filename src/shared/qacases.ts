@@ -118,7 +118,7 @@ export function missingDesign(
 }
 
 // ตั๋วงานของตาราง = ตั๋วที่ชื่อเป็นงาน QA (ตั๋ว Story / Bug ที่อ้างถึงตารางไม่นับ)
-export const isTableTicket = (i: QaIssue): boolean => /\[QA\]/i.test(i.summary) || isDesignTicket(i)
+export const isTableTicket = (i: QaIssue): boolean => /\[QA\]|^\s*QA\s*[:\-–]/i.test(i.summary) || isDesignTicket(i)
 
 export const recentSince = (today: string): string => {
   const d = new Date(`${today}T12:00:00`)

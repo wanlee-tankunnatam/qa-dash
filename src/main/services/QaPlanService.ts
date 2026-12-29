@@ -6,8 +6,8 @@ import { join } from 'path'
 import type { ConfigStore } from './ConfigStore.js'
 import type { JiraClient } from './JiraClient.js'
 import { IpcChannel } from '../../shared/types/ipc.js'
-import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick } from '../../shared/qaplan.js'
-import type { DayLog, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
+import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick, planDesigns } from '../../shared/qaplan.js'
+import type { DayLog, DesignQueue, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
 import { REPORTS_SITE, countCases, isTableTicket, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
 import type { RoundsFile } from '../../shared/qarounds.js'
@@ -21,6 +21,7 @@ interface Schema {
   runs?: Record<string, string>
   reports?: CaseReport[]
   runPins?: string[]
+  designs?: DesignQueue
   dismissed?: string[]
   history?: Record<string, DayLog> // คิวของแต่ละวันและใบที่ติ๊ก
   extras?: ExtraTask[] // งานอื่น ๆ ที่พิมพ์เอง
@@ -68,6 +69,16 @@ export class QaPlanService {
     }
   }
 
+  // ฟีเจอร์ที่ต้องออกแบบ test case ในแผน (เรียกซ้ำได้ ของเดิมไม่ขยับ)
+  private designs(): DesignQueue {
+    const prev = this.store.get('designs') ?? {}
+    const missing = this.store.get('snapshot')?.missing
+    if (!missing) return prev
+    const next = planDesigns(prev, missing, this.store.get('dismissed') ?? [], localYMD(new Date()), this.store.get('state')?.featureDays)
+    if (JSON.stringify(next) !== JSON.stringify(prev)) this.store.set('designs', next)
+    return next
+  }
+
   view(): QaView {
     return {
       state: this.store.get('state') ?? { plan: {}, ticked: {} },
@@ -78,6 +89,7 @@ export class QaPlanService {
       reports: this.store.get('reports') ?? [],
       runPins: this.store.get('runPins') ?? [],
       roundsFile: this.roundsFile(),
+      designs: this.designs(),
       reportsError: this.reportsError,
       dismissed: this.store.get('dismissed') ?? [],
       history: this.store.get('history') ?? {},
@@ -174,6 +186,10 @@ export class QaPlanService {
       this.store.set('state', result.state)
       this.store.set('snapshot', { ...snap, ready, closed: result.closed, mine, mineDone })
       this.logDone(today, result.closed)
+      // ตั๋วของตารางที่เพิ่งสร้าง
+      const reports = this.store.get('reports') ?? []
+      await this.linkTickets(reports.filter((r) => r.ticket === ''), today)
+      this.store.set('reports', reports)
       this.error = null
     } catch (e) {
       this.error = (e as Error).message

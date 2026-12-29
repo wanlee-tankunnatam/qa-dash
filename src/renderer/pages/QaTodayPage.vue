@@ -83,13 +83,20 @@
           <QaRoundList :rounds="roundsOf(todayIssues)" :shared="shared" :results="view?.roundsFile?.results" tickable @tick="tick" />
           <h3 class="text-sm font-semibold text-slate-700 pt-2">งานนอกคิว (assign ให้คุณ) · {{ inProj(side).length + inProj(sideDone).length }} ใบ</h3>
           <p class="text-xs text-slate-400">เปิดหรืออัปเดตใน 14 วัน · task ใหม่เข้ามาเมื่อกดอัปเดต · ใบเก่ากว่านี้ดูที่ "แสดง: ตั๋วของฉัน"</p>
-          <QaTicketList v-bind="shared" :issues="inProj(side)" />
-          <QaTicketList v-if="inProj(sideDone).length" v-bind="shared" :issues="inProj(sideDone)" :ticked="doneMap" tickable locked />
+          <p v-if="!sideGroups.length" class="text-xs text-slate-400">ไม่มีรายการ</p>
+          <div v-for="g in sideGroups" :key="g.id" class="space-y-1.5">
+            <p class="inline-block rounded px-2 py-0.5 text-sm font-bold" :class="PROJECT_COLOR[g.id]">{{ g.name }} · {{ g.issues.length }} ใบ</p>
+            <QaTicketList v-if="g.open.length" v-bind="shared" :issues="g.open" />
+            <QaTicketList v-if="g.done.length" v-bind="shared" :issues="g.done" :ticked="doneMap" tickable locked />
+          </div>
           <template v-if="noTicketTables.length">
             <h3 class="text-sm font-semibold text-rose-700 pt-2">ตาราง test case ที่ยังไม่มีตั๋ว · {{ noTicketTables.length }}</h3>
             <p class="text-xs text-slate-400">อัปเดตใน 14 วัน และไม่พบตั๋ว [QA] ที่แนบลิงก์ตารางนี้</p>
             <QaReportList :reports="noTicketTables" no-ticket @copy="copyTableTitle" @dismiss="dismiss" />
           </template>
+          <h3 class="text-sm font-semibold text-slate-700 pt-2">ฟีเจอร์ที่ต้องออกแบบ test case · {{ designsOn(startDay).length }}</h3>
+          <p class="text-xs text-slate-400">เพิ่มเข้าแผนสัปดาห์ละ {{ DESIGN_PER_WEEK }} ฟีเจอร์ · สัปดาห์นี้ {{ weekDesigns.length }} ฟีเจอร์ เสร็จแล้ว {{ weekDesigns.filter((d) => d.done).length }}</p>
+          <QaDesignList :items="designsOn(startDay)" :base-url="shared.baseUrl" @dismiss="dismiss" />
           <QaExtraList :tasks="extraTasks" :day="startDay" placeholder="งานอื่นของวันนี้ เช่น เตรียมคอมสำหรับเทส" @action="extraAction" />
           <template v-if="!isFeatureToday">
             <h3 class="text-sm font-semibold text-slate-700 pt-2">รันเคสจากรายงาน</h3>
@@ -144,6 +151,10 @@
         <QaExtraList :tasks="extraTasks" :day="selected" placeholder="จดงานล่วงหน้าของวันนี้" @action="extraAction" />
         <p v-if="!dayIssues.length" class="text-xs text-slate-400">{{ selected in featureDays ? `${offLabel(selected)} · ไม่มีคิวตั๋ว` : 'ยังไม่มีคิวของวันนี้ (แผนล่วงหน้า 5 วันทำงาน)' }}</p>
         <QaRoundList v-if="dayIssues.length" :rounds="roundsOf(dayIssues)" :shared="shared" :results="view?.roundsFile?.results" />
+        <template v-if="designsOn(selected).length">
+          <h3 class="text-sm font-semibold text-slate-700 pt-2">ฟีเจอร์ที่ต้องออกแบบ test case · {{ designsOn(selected).length }}</h3>
+          <QaDesignList :items="designsOn(selected)" :base-url="shared.baseUrl" @dismiss="dismiss" />
+        </template>
       </template>
 
       <template v-else-if="mode === 'cases'">
@@ -206,11 +217,12 @@ import QaTicketList from '@renderer/components/shared/QaTicketList.vue'
 import QaReportList from '@renderer/components/shared/QaReportList.vue'
 import QaExtraList from '@renderer/components/shared/QaExtraList.vue'
 import QaRoundList from '@renderer/components/shared/QaRoundList.vue'
+import QaDesignList from '@renderer/components/shared/QaDesignList.vue'
 import { buildRounds } from '@shared/qarounds'
 import { designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
-import { QA_PROJECTS, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
+import { DESIGN_PER_WEEK, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
 import type { CaseReport } from '@shared/qacases'
 import type { ExtraAction, QaIssue, QaPast, QaView } from '@shared/qaplan'
 
@@ -322,6 +334,14 @@ const side = computed(() => sideTasks(snap.value?.mine ?? [], new Set(todayIssue
 const sideDone = computed(() =>
   updatedToday.value ? (snap.value?.mineDone ?? []).filter((i) => !isDesignTicket(i) && !todayIssues.value.some((t) => t.key === i.key)) : []
 )
+// งานนอกคิวแยกตามโปรเจกต์: ใบที่ยังค้างก่อน แล้วใบที่ปิดแล้ววันนี้
+const sideGroups = computed(() =>
+  groupByProject(inProj([...side.value, ...sideDone.value])).map((g) => ({
+    ...g,
+    open: g.issues.filter((i) => !sideDone.value.includes(i)),
+    done: g.issues.filter((i) => sideDone.value.includes(i)),
+  }))
+)
 const doneMap = computed(() => Object.fromEntries(sideDone.value.map((i) => [i.key, today.value])))
 const noTicketTables = computed(() => {
   const list = tablesWithoutTicket(view.value?.reports ?? [], view.value?.dismissed ?? [], today.value)
@@ -348,6 +368,9 @@ async function dismiss(key: string) {
 
 const matches = (i: QaIssue) => !search.value || `${i.key} ${i.summary}`.toLowerCase().includes(search.value.toLowerCase())
 const projectKey = computed(() => (mode.value === 'all' ? proj.value : ''))
+const designItems = computed(() => Object.values(view.value?.designs ?? {}))
+const designsOn = (day: string) => inProj(designItems.value.filter((d) => d.day === day).map((d) => ({ ...d, key: d.issue.key })))
+const weekDesigns = computed(() => designItems.value.filter((d) => weekOf(d.first) === weekOf(startDay.value)))
 const openKeys = computed(() => new Set((snap.value?.ready ?? []).map((i) => i.key)))
 const toRounds = (issues: QaIssue[]) => buildRounds(issues, view.value?.roundsFile ?? null, openKeys.value)
 // รอบของรายการตามวัน: เรียงตามโปรเจกต์เหมือนเดิม แล้วตามลำดับคิว

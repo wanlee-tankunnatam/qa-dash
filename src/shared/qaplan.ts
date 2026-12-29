@@ -426,6 +426,7 @@ export interface QaView {
   history?: Record<string, DayLog>
   extras?: ExtraTask[]
   roundsFile?: import('./qarounds.js').RoundsFile | null
+  designs?: DesignQueue
 }
 
 export interface DayLog {
@@ -436,4 +437,74 @@ export interface DayLog {
 export interface QaDetail {
   description: string
   lastComment: string | null
+}
+
+// ฟีเจอร์ที่ต้องออกแบบ test case: เพิ่มเข้าแผนสัปดาห์ละ 3 ใบ (จันทร์ พุธ ศุกร์)
+export const DESIGN_PER_WEEK = 3
+export interface DesignItem {
+  issue: QaIssue
+  day: string // วันที่อยู่ในแผนตอนนี้
+  first: string // วันที่ถูกเพิ่มเข้าแผนครั้งแรก ใช้นับโควตาของสัปดาห์
+  moved: number
+  done?: string // ไม่อยู่ในรายการ "ยังไม่มี test case" แล้ว
+}
+export type DesignQueue = Record<string, DesignItem>
+
+/** วันจันทร์ของสัปดาห์นั้น */
+export const weekOf = (ymd: string): string => addDays(ymd, -((parseYMD(ymd).getDay() + 6) % 7))
+
+/**
+ * เติมฟีเจอร์ของสัปดาห์นี้และสัปดาห์หน้าให้ครบโควตา ของเดิมไม่จัดใหม่ ใบค้างเลื่อนไปวันที่ว่างถัดไป
+ * @param missing ฟีเจอร์พร้อมทดสอบที่ยังไม่มี test case ตอนนี้
+ */
+export function planDesigns(
+  prev: DesignQueue,
+  missing: QaIssue[],
+  dismissed: string[],
+  today: string,
+  featureDays: Record<string, string[]> = {}
+): DesignQueue {
+  // งานอัปเวอร์ชัน/ความปลอดภัยไม่ใช่ฟีเจอร์
+  const open = new Map(missing.filter((i) => !dismissed.includes(i.key) && !/^\s*\[Security\]/i.test(i.summary)).map((i) => [i.key, i]))
+  const start = openDays(today, 1, featureDays)[0]
+  const out: DesignQueue = {}
+  for (const [key, old] of Object.entries(prev)) {
+    if (dismissed.includes(key)) continue // กด "ไม่ต้องมี" = เอาออก แล้วเติมใบใหม่แทน
+    const item = { ...old }
+    const issue = open.get(key)
+    if (!issue) {
+      item.done ??= today
+      if (item.done < addDays(today, -30)) continue
+    } else {
+      item.issue = issue
+      delete item.done
+      if (item.day < start || item.day in featureDays) {
+        item.day = openDays(item.day < start ? start : item.day, 1, featureDays)[0]
+        item.moved += 1
+      }
+    }
+    out[key] = item
+  }
+
+  for (const week of [weekOf(start), addDays(weekOf(start), 7)]) {
+    // จันทร์ พุธ ศุกร์ ก่อน · วันหยุด/ลา ใช้วันที่เหลือของสัปดาห์
+    const slots = [0, 2, 4, 1, 3]
+      .map((n) => addDays(week, n))
+      .filter((d) => d >= start && !(d in featureDays) && workdays(d, 1)[0] === d)
+    if (!slots.length) continue
+    let have = Object.values(out).filter((v) => weekOf(v.first) === week).length
+    for (; have < DESIGN_PER_WEEK; have++) {
+      const load = (d: string) => Object.values(out).filter((v) => v.day === d).length
+      const day = slots.reduce((best, d) => (load(d) < load(best) ? d : best))
+      const focus = QA_FOCUS[parseYMD(day).getDay()] ?? []
+      const rank = (i: QaIssue) =>
+        (i.type === 'Story' ? 10_000 : 0) + (focus.includes(projectOf(i.key)) ? 1000 : 0) + score(i, new Set(), today)
+      const next = [...open.values()]
+        .filter((i) => !(i.key in out))
+        .sort((a, b) => rank(b) - rank(a) || b.created.localeCompare(a.created))[0]
+      if (!next) break
+      out[next.key] = { issue: next, day, first: day, moved: 0 }
+    }
+  }
+  return out
 }
