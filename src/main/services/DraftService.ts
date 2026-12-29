@@ -27,6 +27,7 @@ export class DraftService {
   private jiraClient: JiraClient
   private configStore: ConfigStore
   private dangerZoneTracker: DangerZoneTracker
+  private chatSession?: string // คุยต่อเนื่องจนกว่าจะปิดแอป
 
   constructor(jiraClient: JiraClient, configStore: ConfigStore, dangerZoneTracker: DangerZoneTracker) {
     this.aiService = new AIService()
@@ -41,12 +42,16 @@ export class DraftService {
       : prompt
 
     try {
-      await this.aiService.stream(fullPrompt, (chunk) => {
-        if (!window.isDestroyed()) {
-          window.webContents.send(IpcChannel.STREAM_CHUNK as string, chunk)
-        }
-      })
+      this.chatSession = await this.aiService.chat(
+        fullPrompt,
+        (chunk) => {
+          if (!window.isDestroyed()) window.webContents.send(IpcChannel.STREAM_CHUNK as string, chunk)
+        },
+        this.chatSession,
+        _imagePath
+      )
     } catch (err) {
+      this.chatSession = undefined // session เดิมอาจใช้ต่อไม่ได้
       if (!window.isDestroyed()) {
         window.webContents.send(IpcChannel.STREAM_ERROR as string, (err as Error).message)
       }

@@ -1,63 +1,24 @@
-import Anthropic from '@anthropic-ai/sdk'
-import { KeychainService } from './KeychainService.js'
-import { AI_MODEL } from '../../shared/constants.js'
+import { ClaudeCliService } from './ClaudeCliService.js'
 
-const MODEL = AI_MODEL
-
+// งาน AI ทั้งหมดเรียก `claude` CLI ที่ login ไว้แล้ว ไม่ใช้ API key
 export class AIService {
-  private client: Anthropic | null = null
-
-  private async getClient(): Promise<Anthropic> {
-    if (!this.client) {
-      const keychainService = new KeychainService()
-      const apiKey = await keychainService.getCredential('anthropic-key')
-      if (!apiKey) {
-        throw new Error('Anthropic API key not found in keychain')
-      }
-      this.client = new Anthropic({ apiKey })
-    }
-    return this.client
-  }
+  private cli = new ClaudeCliService()
 
   async ask(prompt: string, systemPrompt?: string): Promise<string> {
-    const client = await this.getClient()
-    const message = await client.messages.create({
-      model: MODEL,
-      max_tokens: 2048,
-      system: systemPrompt,
-      messages: [
-        {
-          role: 'user',
-          content: prompt,
-        },
-      ],
-    })
-
-    const content = message.content[0]
-    if (content.type === 'text') {
-      return content.text
-    }
-    throw new Error('Unexpected response type from API')
+    return (await this.cli.stream(prompt, () => {}, { systemPrompt, oneShot: true })).text
   }
 
   async stream(prompt: string, onChunk: (text: string) => void, systemPrompt?: string): Promise<void> {
-    const client = await this.getClient()
-    const stream = await client.messages.stream({
-      model: MODEL,
-      max_tokens: 2048,
-      system: systemPrompt,
-      messages: [
-        {
-          role: 'user',
-          content: prompt,
-        },
-      ],
-    })
+    await this.cli.stream(prompt, onChunk, { systemPrompt, oneShot: true })
+  }
 
-    for await (const chunk of stream) {
-      if (chunk.type === 'content_block_delta' && chunk.delta.type === 'text_delta') {
-        onChunk(chunk.delta.text)
-      }
-    }
+  /** แชตใน AI Terminal: คืน session id ไว้คุยต่อ */
+  async chat(prompt: string, onChunk: (text: string) => void, resume?: string, imagePath?: string): Promise<string | undefined> {
+    return (await this.cli.stream(prompt, onChunk, { systemPrompt: CHAT_SYSTEM, resume, imagePath })).sessionId
   }
 }
+
+const CHAT_SYSTEM =
+  'คุณเป็นผู้ช่วย QA ในแอป QADash ตอบเป็นภาษาไทย สั้นและตรง ' +
+  'คุณไม่มีเครื่องมือแก้แผนงาน ไฟล์ หรือ Jira ถ้าผู้ใช้บอกว่าทำอะไรเสร็จแล้ว ให้บอกว่าต้องติ๊กในแอปหรือเปลี่ยนสถานะใน Jira เอง แล้วกด "อัปเดตสถานะงาน" ' +
+  'ห้ามบอกว่าบันทึกหรือแก้ให้แล้ว'
