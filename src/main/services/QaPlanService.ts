@@ -199,7 +199,9 @@ export class QaPlanService {
       this.logDone(today, result.closed)
       // ตั๋วของตารางที่เพิ่งสร้าง
       const reports = this.store.get('reports') ?? []
-      await this.linkTickets(reports.filter((r) => r.ticket === ''), today)
+      // และชุดในหัวข้อ "รันเคสจากรายงาน" เพื่อให้สถานะกับผู้รับผิดชอบเป็นปัจจุบัน
+      const pins = this.store.get('runPins') ?? []
+      await this.linkTickets(reports.filter((r) => r.ticket === '' || pins.includes(r.url)))
       this.store.set('reports', reports)
       this.error = null
     } catch (e) {
@@ -309,7 +311,6 @@ export class QaPlanService {
         )
       }
       out.sort((a, b) => b.updated.localeCompare(a.updated))
-      await this.linkTickets(out, today)
       this.store.set('reports', out)
       // ชุดที่ติ๊กว่าทำแล้วเมื่อวันก่อน ไม่ต้องจองช่องอีก
       const checks = this.store.get('checks') ?? {}
@@ -317,18 +318,22 @@ export class QaPlanService {
         const at = checks[`report:${r.url}`]
         return !at || localYMD(new Date(at)) === today || r.updated > localYMD(new Date(at))
       })
-      this.store.set('runPins', pinRuns(this.store.get('runPins') ?? [], open, today))
+      const pins = pinRuns(this.store.get('runPins') ?? [], open, today)
+      this.store.set('runPins', pins)
+      const since = recentSince(today)
+      await this.linkTickets(out.filter((r) => r.updated >= since || pins.includes(r.url)))
+      this.store.set('reports', out)
       this.reportsError = failed ? `เปิดรายงานไม่ได้ ${failed} ชุด ใช้ตัวเลขรอบก่อน` : null
     } catch (e) {
       this.reportsError = (e as Error).message
     }
   }
 
-  /** ตารางช่วง 14 วัน: หาตั๋ว [QA] ที่แนบลิงก์ตารางไว้ */
-  private async linkTickets(reports: CaseReport[], today: string): Promise<void> {
+  /** หาตั๋ว [QA] ที่แนบลิงก์ตารางไว้ */
+  private async linkTickets(reports: CaseReport[]): Promise<void> {
     const jira = this.jira()
     if (!jira) return
-    for (const r of reports.filter((r) => r.updated >= recentSince(today))) {
+    for (const r of reports) {
       const name = r.url.split('/').at(-1)!.replace(/\.html.*$/, '')
       try {
         const found = await this.jiraClient.search(
@@ -336,7 +341,10 @@ export class QaPlanService {
           jira.baseUrl,
           jira.email
         )
-        r.ticket = found.find(isTableTicket)?.key ?? ''
+        const ticket = found.find(isTableTicket)
+        r.ticket = ticket?.key ?? ''
+        r.ticketStatus = ticket?.status
+        r.ticketAssignee = ticket?.assignee
       } catch (e) {
         console.error('[QaPlan] ticket lookup:', (e as Error).message) // ไม่รู้ ดีกว่าบอกผิดว่าไม่มี
       }

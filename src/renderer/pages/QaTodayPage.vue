@@ -101,7 +101,7 @@
           <template v-if="!isFeatureToday">
             <h3 class="text-sm font-semibold text-slate-700 pt-2">รันเคสจากรายงาน</h3>
             <p v-if="!pinned.length" class="text-xs text-slate-400">ไม่มีชุดค้างของเดือนนี้และเดือนก่อน</p>
-            <QaReportList v-else :reports="pinned" :checks="view?.checks ?? {}" @tick="tick" />
+            <QaReportList v-else :reports="pinned" :checks="view?.checks ?? {}" :base-url="shared.baseUrl" @tick="tick" />
             <h3 class="text-sm font-semibold text-slate-700 pt-2">ออกแบบ test case</h3>
             <QaTicketList v-bind="shared" :issues="designs" :ticked="sideChecks.checked" tickable @tick="tick" />
             <button v-if="missing.length" class="text-xs text-amber-700 hover:underline" @click="mode = 'cases'">

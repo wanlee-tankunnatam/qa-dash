@@ -15,6 +15,8 @@ export interface CaseReport {
   blocked: number // พัก + ติดบล็อก
   keys?: string[] // เลขตั๋วที่รายงานอ้างถึง
   ticket?: string // ตั๋ว [QA] ที่อ้างถึงตารางนี้ · '' = ไม่มี · undefined = ไม่ได้เช็ก (ตารางเก่า)
+  ticketStatus?: string
+  ticketAssignee?: string
 }
 
 export const ticketKeys = (text: string): string[] =>

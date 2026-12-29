@@ -14,7 +14,12 @@
         <p class="text-[11px] text-slate-400">
           {{ r.project }} · {{ r.updated }}
           <span v-if="r.ticket === ''" class="ml-1 rounded px-1.5 bg-rose-50 text-rose-700 font-semibold">ยังไม่มีตั๋ว</span>
-          <span v-else-if="r.ticket" class="ml-1 font-mono">{{ r.ticket }}</span>
+          <template v-else-if="r.ticket">
+            <span class="ml-1 rounded px-1.5 bg-emerald-50 text-emerald-700 font-semibold">มี task แล้ว</span>
+            <button v-if="baseUrl" class="ml-1 font-mono text-indigo-600 hover:underline" @click="open(`${baseUrl}/browse/${r.ticket}`)">{{ r.ticket }}</button>
+            <span v-else class="ml-1 font-mono">{{ r.ticket }}</span>
+            <span v-if="r.ticketStatus" class="ml-1">· {{ r.ticketStatus }} · {{ r.ticketAssignee === '-' ? 'ยังไม่มีผู้รับผิดชอบ' : r.ticketAssignee }}</span>
+          </template>
         </p>
       </div>
       <span class="text-xs font-semibold text-slate-700 shrink-0">เหลือ {{ r.untested }}/{{ r.total }}</span>
@@ -33,7 +38,7 @@
 import type { CaseReport } from '@shared/qacases'
 
 // checks = มีช่องติ๊ก "ทำแล้ว"
-defineProps<{ reports: CaseReport[]; noTicket?: boolean; checks?: Record<string, string> }>()
+defineProps<{ reports: CaseReport[]; noTicket?: boolean; checks?: Record<string, string>; baseUrl?: string }>()
 const emit = defineEmits<{ copy: [report: CaseReport]; dismiss: [url: string]; tick: [key: string, done: boolean] }>()
 const open = (url: string) => window.qaApi.openExternal(url)
 </script>
