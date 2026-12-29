@@ -429,6 +429,7 @@ export interface QaView {
   designs?: DesignQueue
   checks?: Checks
   waiting?: Waiting
+  others?: string[] // เลขตั๋วที่เป็นงาน QA ของคนอื่น
 }
 
 export interface DayLog {

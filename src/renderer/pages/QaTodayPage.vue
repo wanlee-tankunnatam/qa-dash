@@ -227,7 +227,7 @@ import QaRoundList from '@renderer/components/shared/QaRoundList.vue'
 import QaDesignList from '@renderer/components/shared/QaDesignList.vue'
 import QaWaitList from '@renderer/components/shared/QaWaitList.vue'
 import { buildRounds } from '@shared/qarounds'
-import { designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
+import { isOthersReport, designQueue, designTitle, isDesignTicket, isReady, sideTasks, tableTicketTitle, tablesWithoutTicket } from '@shared/qacases'
 import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
 import { DESIGN_PER_WEEK, applyChecks, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
@@ -310,7 +310,7 @@ function pickFeatureDay(e: Event) {
   if (input.value) setFeatureDay(input.value, true)
   input.value = ''
 }
-const todayIssues = computed(() => issuesOn(startDay.value))
+const todayIssues = computed(() => issuesOn(startDay.value).filter(notWaiting))
 const doneCount = computed(() => todayIssues.value.filter((i) => ticked.value[i.key]).length)
 const groupByProject = (issues: QaIssue[]) =>
   Object.entries(QA_PROJECTS)
@@ -339,7 +339,10 @@ const schedule = computed(() => {
 })
 
 // ใบที่ตามแล้วแต่ยังรอ dev ไม่อยู่ในรายการอื่น
-const notWaiting = (i: { key: string }) => !view.value?.waiting?.[i.key]
+// และงานที่ตั๋ว QA เป็นของคนอื่น
+const others = computed(() => new Set(view.value?.others))
+const me = computed(() => snap.value?.mine[0]?.assignee)
+const notWaiting = (i: { key: string }) => !view.value?.waiting?.[i.key] && !others.value.has(i.key)
 const waitGroups = computed(() =>
   Object.entries(QA_PROJECTS)
     .map(([id, name]) => ({
@@ -375,8 +378,8 @@ async function copyTableTitle(r: CaseReport) {
   toast.show('คัดลอกชื่อตั๋วแล้ว', 'success', 2000)
 }
 const designs = computed(() => applyChecks(designQueue(snap.value?.mine ?? []), view.value?.checks ?? {}, today.value).issues.filter(notWaiting))
-const missing = computed(() => (snap.value?.missing ?? []).filter(isReady))
-const openReports = computed(() => (view.value?.reports ?? []).filter((r) => r.untested || r.fail || r.blocked))
+const missing = computed(() => (snap.value?.missing ?? []).filter((i) => isReady(i) && !others.value.has(i.key)))
+const openReports = computed(() => (view.value?.reports ?? []).filter((r) => (r.untested || r.fail || r.blocked) && !isOthersReport(r, me.value)))
 const reportDone = (r: CaseReport) => {
   const at = view.value?.checks?.[`report:${r.url}`]
   if (!at) return false
@@ -384,7 +387,7 @@ const reportDone = (r: CaseReport) => {
   return day < today.value && r.updated <= day
 }
 const pinned = computed(() =>
-  (view.value?.runPins ?? []).flatMap((u) => (view.value?.reports ?? []).filter((r) => r.url === u && !reportDone(r)))
+  (view.value?.runPins ?? []).flatMap((u) => (view.value?.reports ?? []).filter((r) => r.url === u && !reportDone(r) && !isOthersReport(r, me.value)))
 )
 const openIssue = (key: string) => window.qaApi.openExternal(`${view.value?.baseUrl}/browse/${key}`)
 async function copyTitle(i: QaIssue) {

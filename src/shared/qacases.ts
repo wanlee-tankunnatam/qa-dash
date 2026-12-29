@@ -135,3 +135,12 @@ export const tablesWithoutTicket = (reports: CaseReport[], dismissed: string[], 
 export const tableTicketTitle = (r: CaseReport): string => `[QA] ${r.title} - Manual test ${r.total} เคส`
 
 export const designTitle = (i: QaIssue): string => `[Test Case] ออกแบบ Test Case — ${i.summary}`
+
+/** ตั๋ว QA ของคนอื่น → เลขตั๋วที่เป็นงานของเขา: ตัวตั๋วเองและใบแม่ */
+export const otherQaKeys = (tickets: QaIssue[]): string[] =>
+  [...new Set(tickets.filter(isTableTicket).flatMap((t) => (t.parentKey ? [t.key, t.parentKey] : [t.key])))]
+
+/** ชุดรันเคสที่ตั๋วเป็นของคนอื่น (ยังไม่มีผู้รับ หรือไม่รู้ว่าเราชื่ออะไร = ยังแสดง) */
+export const isOthersReport = (r: CaseReport, me: string | undefined): boolean =>
+  !!me && !!r.ticket && !!r.ticketAssignee && r.ticketAssignee !== '-' && r.ticketAssignee !== me
+

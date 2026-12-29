@@ -8,7 +8,7 @@ import type { JiraClient } from './JiraClient.js'
 import { IpcChannel } from '../../shared/types/ipc.js'
 import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick, planDesigns } from '../../shared/qaplan.js'
 import type { DayLog, Waiting, DesignQueue, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
-import { REPORTS_SITE, countCases, isTableTicket, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
+import { REPORTS_SITE, countCases, isTableTicket, isOthersReport, otherQaKeys, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
 import type { RoundsFile } from '../../shared/qarounds.js'
 
@@ -24,6 +24,7 @@ interface Schema {
   designs?: DesignQueue
   checks?: Record<string, string>
   waiting?: Waiting
+  others?: string[]
   dismissed?: string[]
   history?: Record<string, DayLog> // คิวของแต่ละวันและใบที่ติ๊ก
   extras?: ExtraTask[] // งานอื่น ๆ ที่พิมพ์เอง
@@ -51,7 +52,7 @@ export class QaPlanService {
 
   private isStale(now = new Date()): boolean {
     const fetched = this.store.get('snapshot')?.fetchedAt
-    if (!fetched || !this.store.get('reports')?.some((r) => r.ticket !== undefined) || !this.store.get('snapshot')?.yesterday) return true
+    if (!fetched || !this.store.get('others') || !this.store.get('reports')?.some((r) => r.ticket !== undefined) || !this.store.get('snapshot')?.yesterday) return true
     const last = new Date(fetched)
     if (localYMD(last) !== localYMD(now)) return true
     const due = new Date(now)
@@ -77,7 +78,7 @@ export class QaPlanService {
     const checks = this.store.get('checks') ?? {}
     const missing = this.store.get('snapshot')?.missing?.filter((i) => !checks[`design:${i.key}`])
     if (!missing) return prev
-    const next = planDesigns(prev, missing, [...(this.store.get('dismissed') ?? []), ...Object.keys(this.store.get('waiting') ?? {})], localYMD(new Date()), this.store.get('state')?.featureDays)
+    const next = planDesigns(prev, missing, [...(this.store.get('dismissed') ?? []), ...Object.keys(this.store.get('waiting') ?? {}), ...(this.store.get('others') ?? [])], localYMD(new Date()), this.store.get('state')?.featureDays)
     if (JSON.stringify(next) !== JSON.stringify(prev)) this.store.set('designs', next)
     return next
   }
@@ -95,6 +96,7 @@ export class QaPlanService {
       designs: this.designs(),
       checks: this.store.get('checks') ?? {},
       waiting: this.store.get('waiting') ?? {},
+      others: this.store.get('others') ?? [],
       reportsError: this.reportsError,
       dismissed: this.store.get('dismissed') ?? [],
       history: this.store.get('history') ?? {},
@@ -169,7 +171,13 @@ export class QaPlanService {
 
   private notWaiting(issues: QaIssue[]): QaIssue[] {
     const waiting = this.store.get('waiting') ?? {}
-    return issues.filter((i) => !waiting[i.key])
+    const others = new Set(this.store.get('others'))
+    return issues.filter((i) => !waiting[i.key] && !others.has(i.key))
+  }
+
+  private ticked(r: CaseReport, today: string): boolean {
+    const at = this.store.get('checks')?.[`report:${r.url}`]
+    return !!at && localYMD(new Date(at)) !== today && r.updated <= localYMD(new Date(at))
   }
 
   /** ดูย้อนหลัง: ใบที่เราย้ายออกจาก Ready to test ในวันที่เลือก */
@@ -361,11 +369,8 @@ export class QaPlanService {
       out.sort((a, b) => b.updated.localeCompare(a.updated))
       this.store.set('reports', out)
       // ชุดที่ติ๊กว่าทำแล้วเมื่อวันก่อน ไม่ต้องจองช่องอีก
-      const checks = this.store.get('checks') ?? {}
-      const open = out.filter((r) => {
-        const at = checks[`report:${r.url}`]
-        return !at || localYMD(new Date(at)) === today || r.updated > localYMD(new Date(at))
-      })
+      const me = this.store.get('snapshot')?.mine[0]?.assignee
+      const open = out.filter((r) => !this.ticked(r, today) && !isOthersReport(r, me))
       const pins = pinRuns(this.store.get('runPins') ?? [], open, today)
       this.store.set('runPins', pins)
       const since = recentSince(today)
@@ -449,6 +454,13 @@ export class QaPlanService {
         q(`${all} AND (${tc} OR labels = qa-test-design)`),
       ])
       await reportsDone
+      const theirs = await q(`${all} AND statusCategory != Done AND assignee is not EMPTY AND assignee != currentUser() AND (summary ~ "QA" OR ${tc} OR labels = qa-test-design)`)
+      this.store.set('others', otherQaKeys(theirs))
+      // ชื่อเราเพิ่งรู้หลังดึงตั๋ว: จัดชุดรันเคสใหม่โดยไม่ให้ของคนอื่นจองช่อง
+      const me = mine[0]?.assignee
+      const reports = this.store.get('reports') ?? []
+      const ownPins = (this.store.get('runPins') ?? []).filter((u) => !reports.some((r) => r.url === u && isOthersReport(r, me)))
+      this.store.set('runPins', pinRuns(ownPins, reports.filter((r) => !isOthersReport(r, me) && !this.ticked(r, today)), today))
       const yesterday = { day: last, moved: await moved }
 
       const snapshot: QaSnapshot = {
