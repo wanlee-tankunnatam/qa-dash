@@ -1,3 +1,4 @@
+import type { OffKind } from '../shared/qaplan.js'
 import { contextBridge, ipcRenderer } from 'electron'
 import { IpcChannel } from '../shared/types/ipc.js'
 import type { Project, ProjectConfig } from '../shared/types/project.js'
@@ -193,8 +194,8 @@ const qaApi = {
   followQaWaiting: (key: string, on: boolean, note?: string): Promise<QaView> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_FOLLOW as string, key, on, note),
 
-  setQaFeatureDay: (day: string, on: boolean, leave = false): Promise<QaView> =>
-    ipcRenderer.invoke(IpcChannel.QA_PLAN_FEATURE_DAY as string, day, on, leave),
+  setQaFeatureDay: (day: string, on: boolean, kind: OffKind = 'feature'): Promise<QaView> =>
+    ipcRenderer.invoke(IpcChannel.QA_PLAN_FEATURE_DAY as string, day, on, kind),
 
   qaExtraTask: (action: ExtraAction): Promise<QaView> =>
     ipcRenderer.invoke(IpcChannel.QA_PLAN_EXTRA as string, action),

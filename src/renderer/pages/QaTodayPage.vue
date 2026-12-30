@@ -16,7 +16,8 @@
             >ยกเลิก{{ offLabel(buttonDay) }}</button>
             <template v-else>
               <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" :title="buttonLabel" @click="setFeatureDay(buttonDay, true)">เทสฟีเจอร์ทั้งวัน</button>
-              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" :title="buttonLabel" @click="setFeatureDay(buttonDay, true, true)">ลางาน</button>
+              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-slate-600 hover:bg-slate-50" :title="buttonLabel" @click="setFeatureDay(buttonDay, true, 'leave')">ลางาน</button>
+              <button class="text-sm font-semibold px-3 py-2 rounded-md border border-slate-200 bg-white text-rose-600 hover:bg-rose-50" :title="buttonLabel" @click="setFeatureDay(buttonDay, true, 'holiday')">วันหยุด</button>
             </template>
           </template>
           <button
@@ -63,7 +64,7 @@
       <p v-if="!snap" class="text-sm text-slate-400">{{ busy ? 'กำลังดึงข้อมูลครั้งแรก…' : 'ยังไม่มีข้อมูล กด "อัปเดตแผนตอนนี้"' }}</p>
 
       <template v-else-if="mode === 'plan' && selected === startDay">
-        <p v-if="isFeatureToday && isWorkdayToday" class="rounded-lg bg-amber-100 text-amber-900 text-sm px-3 py-2">วันนี้{{ offLabel(today) }} · คิวตั๋วเลื่อนไป {{ dayLabel(startDay) }}</p>
+        <p v-if="isFeatureToday && isWorkdayToday" class="rounded-lg text-sm px-3 py-2" :class="isHoliday(today) ? 'bg-rose-100 text-rose-700 font-semibold' : 'bg-amber-100 text-amber-900'">วันนี้{{ offLabel(today) }} · คิวตั๋วเลื่อนไป {{ dayLabel(startDay) }}</p>
         <p v-else-if="startDay !== today" class="rounded-lg bg-rose-100 text-rose-700 font-semibold text-sm px-3 py-2">วันนี้เป็นวันหยุด · งานชุดแรกคือ {{ dayLabel(startDay) }}</p>
 
         <div class="flex flex-wrap items-center gap-2">
@@ -233,7 +234,7 @@ import { PROJECT_COLOR } from '@renderer/components/shared/projectColor'
 import { useToastStore } from '@renderer/stores/toast'
 import { DESIGN_PER_WEEK, applyChecks, QA_PROJECTS, weekOf, ageDays, extrasFor, isClosed, localYMD, nextDay, openDays, prevWorkday, projectOf, score, workdays } from '@shared/qaplan'
 import type { CaseReport } from '@shared/qacases'
-import type { ExtraAction, QaIssue, QaPast, QaView } from '@shared/qaplan'
+import type { ExtraAction, QaIssue, QaPast, QaView, OffKind } from '@shared/qaplan'
 
 // เอกสารรอบทดสอบที่ทำไว้เป็น artifact (เปิดในเบราว์เซอร์)
 const roundDocs: Record<string, string> = {
@@ -301,11 +302,12 @@ const buttonDay = computed(() => {
   return selected.value === startDay.value ? actionDay.value : selected.value
 })
 const buttonLabel = computed(() => (buttonDay.value === today.value ? 'วันนี้' : shortDay(buttonDay.value)))
-async function setFeatureDay(day: string, on: boolean, leave = false) {
-  view.value = await window.qaApi.setQaFeatureDay(day, on, leave)
+async function setFeatureDay(day: string, on: boolean, kind: OffKind = 'feature') {
+  view.value = await window.qaApi.setQaFeatureDay(day, on, kind)
 }
 const isLeave = (day: string) => !!view.value?.state.leaveDays?.includes(day)
-const offLabel = (day: string) => (isLeave(day) ? 'ลางาน' : 'เทสฟีเจอร์ทั้งวัน')
+const isHoliday = (day: string) => !!view.value?.state.holidayDays?.includes(day)
+const offLabel = (day: string) => (isHoliday(day) ? 'วันหยุด' : isLeave(day) ? 'ลางาน' : 'เทสฟีเจอร์ทั้งวัน')
 function pickFeatureDay(e: Event) {
   const input = e.target as HTMLInputElement
   if (input.value) setFeatureDay(input.value, true)
@@ -322,6 +324,7 @@ const groupByProject = (issues: QaIssue[]) =>
 const staleCount = computed(() => (snap.value?.ready ?? []).filter((i) => ageDays(i, today.value) > 30).length)
 
 const schedule = computed(() => {
+  if (isLeave(today.value) || isHoliday(today.value)) return []
   if (isFeatureToday.value) {
     return [
       ['09:00–09:30', 'คัดกรองของใหม่ · ใบด่วนมากให้แจ้งทีมว่าจะทดสอบวันถัดไป'],

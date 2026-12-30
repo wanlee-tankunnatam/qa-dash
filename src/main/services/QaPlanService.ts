@@ -7,7 +7,7 @@ import type { ConfigStore } from './ConfigStore.js'
 import type { JiraClient } from './JiraClient.js'
 import { IpcChannel } from '../../shared/types/ipc.js'
 import { QA_PROJECTS, REPORT_MAX_DAYS, daysBetween, reportRanges, localYMD, nextDay, applyExtra, openDays, prevWorkday, reconcile, setFeatureDay, setTick, followedOn, setFollow, waitFinished, planDesigns } from '../../shared/qaplan.js'
-import type { DayLog, Waiting, DesignQueue, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
+import type { OffKind, DayLog, Waiting, DesignQueue, ExtraAction, ExtraTask, PlanState, QaIssue, QaDetail, QaPast, QaReport, QaSnapshot, QaView } from '../../shared/qaplan.js'
 import { REPORTS_SITE, countCases, isTableTicket, isOthersReport, otherQaKeys, missingDesign, recentSince, parseHub, pinRuns, ticketKeys } from '../../shared/qacases.js'
 import type { CaseReport } from '../../shared/qacases.js'
 import type { RoundsFile } from '../../shared/qarounds.js'
@@ -313,14 +313,14 @@ export class QaPlanService {
     this.store.set('history', Object.fromEntries(Object.entries(history).sort().slice(-30)))
   }
 
-  featureDay(day: string, on: boolean, leave = false): QaView {
+  featureDay(day: string, on: boolean, kind: OffKind = 'feature'): QaView {
     const snap = this.store.get('snapshot')
     const today = localYMD(new Date())
     if (snap && /^\d{4}-\d{2}-\d{2}$/.test(day) && day >= today) {
       const state = this.store.get('state') ?? { plan: {}, ticked: {} }
       this.store.set(
         'state',
-        setFeatureDay(state, day, on, { ready: this.mineOnly(snap.ready), entered: new Set(), fresh: new Set(snap.fresh), today }, leave)
+        setFeatureDay(state, day, on, { ready: this.mineOnly(snap.ready), entered: new Set(), fresh: new Set(snap.fresh), today }, kind)
       )
     }
     return this.view()
@@ -515,7 +515,7 @@ export class QaPlanService {
   }
 
   private notify(state: PlanState, today: string): void {
-    if (state.leaveDays?.includes(today)) return // ลางาน ไม่ต้องเตือน
+    if (state.leaveDays?.includes(today) || state.holidayDays?.includes(today)) return // ลางาน / วันหยุด ไม่ต้องเตือน
     const day = openDays(today, 1, state.featureDays)[0]
     const n = Object.values(state.plan).filter((v) => v.day === day).length
     const chase = Object.values(this.store.get('waiting') ?? {}).filter((w) => !followedOn(w, today)).length

@@ -28,7 +28,8 @@ export interface PlanState {
   ticked: Record<string, string> // key → YYYY-MM-DD ที่ติ๊กว่าทำแล้ว
   plannedOn?: string
   featureDays?: Record<string, string[]> // วันที่ไม่รับคิวตั๋ว → ใบที่ถูกเลื่อนออกจากวันนั้น
-  leaveDays?: string[] // ในจำนวนนั้น วันไหนคือลางาน (ที่เหลือคือเทสฟีเจอร์ทั้งวัน)
+  leaveDays?: string[] // ในจำนวนนั้น วันไหนคือลางาน
+  holidayDays?: string[] // วันไหนคือวันหยุดที่กดเอง (ที่เหลือคือเทสฟีเจอร์ทั้งวัน)
 }
 
 export const QA_PROJECTS: Record<string, string> = {
@@ -335,7 +336,8 @@ export function replan(prev: PlanState, input: ReplanInput): { state: PlanState;
     }
   }
   const leaveDays = (prev.leaveDays ?? []).filter((d) => d in featureDays)
-  return { state: { plan, ticked, plannedOn: today, featureDays, leaveDays }, finished }
+  const holidayDays = (prev.holidayDays ?? []).filter((d) => d in featureDays)
+  return { state: { plan, ticked, plannedOn: today, featureDays, leaveDays, holidayDays }, finished }
 }
 
 /** ทดสอบจบแล้ว: ปิด (Done) หรือส่งกลับ (To Do) */
@@ -366,13 +368,15 @@ export function reconcile(
   return { state, closed }
 }
 
-/** กำหนด/ยกเลิกวันเทสฟีเจอร์ทั้งวัน แล้วขยับเฉพาะคิวของวันที่โดนผลกระทบ */
+export type OffKind = 'feature' | 'leave' | 'holiday'
+
+/** กำหนด/ยกเลิกวันที่ไม่รับคิว (เทสฟีเจอร์ / ลางาน / วันหยุด) แล้วขยับเฉพาะคิวของวันที่โดนผลกระทบ */
 export function setFeatureDay(
   prev: PlanState,
   day: string,
   on: boolean,
   input: ReplanInput,
-  leave = false
+  kind: OffKind = 'feature'
 ): PlanState {
   const featureDays = { ...prev.featureDays }
   const plan = { ...prev.plan }
@@ -385,8 +389,10 @@ export function setFeatureDay(
     delete featureDays[day]
   }
   const leaveDays = (prev.leaveDays ?? []).filter((d) => d !== day)
-  if (on && leave) leaveDays.push(day)
-  const next: PlanState = { ...prev, plan, featureDays, leaveDays }
+  if (on && kind === 'leave') leaveDays.push(day)
+  const holidayDays = (prev.holidayDays ?? []).filter((d) => d !== day)
+  if (on && kind === 'holiday') holidayDays.push(day)
+  const next: PlanState = { ...prev, plan, featureDays, leaveDays, holidayDays }
   // entered ว่าง: การกดปุ่มไม่ใช่การดึงรอบใหม่ ห้ามแทรกของด่วนซ้ำ
   return replan(next, { ...input, entered: new Set() }).state
 }

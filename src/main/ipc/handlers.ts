@@ -1,3 +1,4 @@
+import type { OffKind } from '../../shared/qaplan.js'
 import { ipcMain, BrowserWindow, dialog, shell } from 'electron'
 import { IpcChannel } from '../../shared/types/ipc.js'
 import type { ConfigStore, JiraProject, ServiceCredential } from '../services/ConfigStore.js'
@@ -43,8 +44,8 @@ export function registerHandlers(
   ipcMain.handle(IpcChannel.QA_PLAN_FOLLOW as string, (_, key: string, on: boolean, note?: string) =>
     qaPlanService.follow(key, on, note)
   )
-  ipcMain.handle(IpcChannel.QA_PLAN_FEATURE_DAY as string, (_, day: string, on: boolean, leave?: boolean) =>
-    qaPlanService.featureDay(day, on, leave)
+  ipcMain.handle(IpcChannel.QA_PLAN_FEATURE_DAY as string, (_, day: string, on: boolean, kind?: OffKind) =>
+    qaPlanService.featureDay(day, on, kind)
   )
   ipcMain.handle(IpcChannel.QA_PLAN_SYNC as string, () => qaPlanService.syncStatus())
   ipcMain.handle(IpcChannel.QA_PLAN_EXTRA as string, (_, action: ExtraAction) => qaPlanService.extra(action))
